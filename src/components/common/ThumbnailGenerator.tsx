@@ -4,17 +4,27 @@ import { WebView } from 'react-native-webview';
 import { useLibrary } from '../../contexts/LibraryContext';
 import { Book } from '../../types';
 import { saveCoverImage } from '../../utils/storage';
+import { ensurePdfJsAssetsReady, PdfJsAssetUris } from '../../utils/pdfjsAssets';
 
 export const ThumbnailGenerator: React.FC = () => {
   const { books, updateBookCover } = useLibrary();
   const [currentBook, setCurrentBook] = useState<Book | null>(null);
+  const [assetUris, setAssetUris] = useState<PdfJsAssetUris | null>(null);
   const attemptedIdsRef = useRef<Set<string>>(new Set());
   const webViewRef = useRef<WebView>(null);
   const timeoutRef = useRef<any>(null);
 
+  useEffect(() => {
+    ensurePdfJsAssetsReady()
+      .then(setAssetUris)
+      .catch((err) => {
+        console.warn('[ThumbnailGenerator] Failed to prepare offline PDF.js assets:', err);
+      });
+  }, []);
+
   // Find next book needing a cover thumbnail
   useEffect(() => {
-    if (currentBook) return;
+    if (currentBook || !assetUris) return;
 
     const bookNeedingCover = books.find(
       (b) =>
@@ -34,7 +44,7 @@ export const ThumbnailGenerator: React.FC = () => {
         setCurrentBook(null);
       }, 12000);
     }
-  }, [books, currentBook]);
+  }, [books, currentBook, assetUris]);
 
   // Clean timeout on unmount
   useEffect(() => {
@@ -67,14 +77,14 @@ export const ThumbnailGenerator: React.FC = () => {
   };
 
   const htmlContent = useMemo(() => {
-    if (!currentBook) return '';
+    if (!currentBook || !assetUris) return '';
 
     return `
 <!DOCTYPE html>
 <html>
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="${assetUris.pdfJsUri}"></script>
 </head>
 <body>
   <div id="status">Loading...</div>
@@ -95,6 +105,7 @@ export const ThumbnailGenerator: React.FC = () => {
         }
 
         await waitForPdfjs(8000);
+        pdfjsLib.GlobalWorkerOptions.workerSrc = ${JSON.stringify(assetUris.pdfWorkerUri)};
 
         function loadArrayBuffer(url) {
           return new Promise(function(resolve, reject) {
@@ -124,16 +135,22 @@ export const ThumbnailGenerator: React.FC = () => {
           } catch (e2) {}
         }
 
-        const cmapConfig = {
-          cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
-          cMapPacked: true
-        };
+        function createTask(useWorker) {
+          const opts = buffer
+            ? { data: buffer, disableWorker: !useWorker }
+            : { url: fileUri, disableRange: true, disableStream: true, disableWorker: !useWorker };
+          return pdfjsLib.getDocument(opts);
+        }
 
-        const loadingTask = buffer 
-          ? pdfjsLib.getDocument(Object.assign({ data: buffer }, cmapConfig))
-          : pdfjsLib.getDocument(Object.assign({ url: fileUri, disableRange: true, disableStream: true }, cmapConfig));
-
-        const doc = await loadingTask.promise;
+        let doc;
+        try {
+          doc = await createTask(true).promise;
+        } catch (workerErr) {
+          if (workerErr && workerErr.name === 'PasswordException') {
+            throw workerErr;
+          }
+          doc = await createTask(false).promise;
+        }
         const page1 = await doc.getPage(1);
         const unscaled = page1.getViewport({ scale: 1.0 });
         const scale = Math.min(180 / (unscaled.width || 1), 0.45);
@@ -168,9 +185,9 @@ export const ThumbnailGenerator: React.FC = () => {
 </body>
 </html>
     `;
-  }, [currentBook?.id, currentBook?.uri]);
+  }, [currentBook?.id, currentBook?.uri, assetUris]);
 
-  if (!currentBook) return null;
+  if (!currentBook || !assetUris) return null;
 
   return (
     <View style={styles.hiddenContainer} pointerEvents="none">

@@ -1,12 +1,32 @@
-import React, { useEffect, useImperativeHandle, useMemo, useRef } from 'react';
+import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { WebView } from 'react-native-webview';
-import { Book, ReaderSettings } from '../../types';
+import { Book, Highlight, HighlightRect, ReaderSettings, TocItem } from '../../types';
+import { ensurePdfJsAssetsReady, PdfJsAssetUris } from '../../utils/pdfjsAssets';
 
 export interface PdfViewerCanvasRef {
   jumpToPage: (page: number) => void;
   nextPage: () => void;
   prevPage: () => void;
+  searchText: (query: string) => void;
+  nextSearchMatch: () => void;
+  prevSearchMatch: () => void;
+  clearSearch: () => void;
+  submitPassword: (password: string) => void;
+  clearSelection: () => void;
+  refreshHighlights: (highlights: Highlight[]) => void;
+}
+
+export interface TextSelectionPayload {
+  page: number;
+  text: string;
+  rects: HighlightRect[];
+}
+
+export interface SearchResultsPayload {
+  total: number;
+  currentIndex: number;
+  activePage: number;
 }
 
 interface PdfViewerCanvasProps {
@@ -14,9 +34,14 @@ interface PdfViewerCanvasProps {
   fileUri: string;
   settings: ReaderSettings;
   currentPage: number;
+  highlights?: Highlight[];
   onPageChange: (page: number, totalPages: number) => void;
   onCoverGenerated?: (coverUrl: string) => void;
   onToggleOverlay: () => void;
+  onOutlineReady?: (outline: TocItem[]) => void;
+  onSearchResults?: (results: SearchResultsPayload) => void;
+  onTextSelected?: (payload: TextSelectionPayload | null) => void;
+  onPasswordRequired?: (incorrect: boolean) => void;
 }
 
 export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCanvasProps>(
@@ -26,14 +51,28 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       fileUri,
       settings,
       currentPage,
+      highlights = [],
       onPageChange,
       onCoverGenerated,
       onToggleOverlay,
+      onOutlineReady,
+      onSearchResults,
+      onTextSelected,
+      onPasswordRequired,
     },
     ref
   ) => {
     const webViewRef = useRef<WebView>(null);
     const pdfLoadedRef = useRef<boolean>(false);
+    const [assetUris, setAssetUris] = useState<PdfJsAssetUris | null>(null);
+
+    useEffect(() => {
+      ensurePdfJsAssetsReady()
+        .then(setAssetUris)
+        .catch((err) => {
+          console.error('[PdfViewerCanvas] Failed to load offline PDF.js assets:', err);
+        });
+    }, []);
 
     // Expose explicit programmatic controls to React Native UI without bidirectional echo
     useImperativeHandle(ref, () => ({
@@ -62,6 +101,62 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
           true;
         `);
       },
+      searchText: (query: string) => {
+        webViewRef.current?.injectJavaScript(`
+          if (typeof window.searchPDF === 'function') {
+            window.searchPDF(${JSON.stringify(query)});
+          }
+          true;
+        `);
+      },
+      nextSearchMatch: () => {
+        webViewRef.current?.injectJavaScript(`
+          if (typeof window.nextSearchMatch === 'function') {
+            window.nextSearchMatch();
+          }
+          true;
+        `);
+      },
+      prevSearchMatch: () => {
+        webViewRef.current?.injectJavaScript(`
+          if (typeof window.prevSearchMatch === 'function') {
+            window.prevSearchMatch();
+          }
+          true;
+        `);
+      },
+      clearSearch: () => {
+        webViewRef.current?.injectJavaScript(`
+          if (typeof window.clearSearch === 'function') {
+            window.clearSearch();
+          }
+          true;
+        `);
+      },
+      submitPassword: (password: string) => {
+        webViewRef.current?.injectJavaScript(`
+          if (typeof window.submitPassword === 'function') {
+            window.submitPassword(${JSON.stringify(password)});
+          }
+          true;
+        `);
+      },
+      clearSelection: () => {
+        webViewRef.current?.injectJavaScript(`
+          if (typeof window.clearTextSelection === 'function') {
+            window.clearTextSelection();
+          }
+          true;
+        `);
+      },
+      refreshHighlights: (nextHighlights: Highlight[]) => {
+        webViewRef.current?.injectJavaScript(`
+          if (typeof window.refreshHighlights === 'function') {
+            window.refreshHighlights(${JSON.stringify(nextHighlights)});
+          }
+          true;
+        `);
+      },
     }));
 
     // Inject PDF file URI directly into V8 global window scope (0 JVM Heap allocation)
@@ -69,9 +164,10 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       console.log('[PdfViewerCanvas] Preparing injectedJS payload. File URI:', fileUri);
       return `
         (function() {
-          window.__PDF_FILE_URI__ = "${fileUri}";
+          window.__PDF_FILE_URI__ = ${JSON.stringify(fileUri)};
           window.__PDF_INITIAL_PAGE__ = ${currentPage};
           window.__PDF_INITIAL_SETTINGS__ = ${JSON.stringify(settings)};
+          window.__PDF_INITIAL_HIGHLIGHTS__ = ${JSON.stringify(highlights)};
           if (typeof window.checkAndLoadPDF === 'function') {
             window.checkAndLoadPDF();
           }
@@ -101,22 +197,39 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       settings.grayscale,
       settings.inverted,
       settings.doubleTapToZoom,
+      settings.brightnessDim,
+      settings.warmthFilter,
     ]);
+
+    // Sync persisted highlights into WebView whenever highlights array changes
+    useEffect(() => {
+      if (webViewRef.current) {
+        webViewRef.current.injectJavaScript(`
+          if (typeof window.refreshHighlights === 'function') {
+            window.refreshHighlights(${JSON.stringify(highlights)});
+          }
+          true;
+        `);
+      }
+    }, [highlights]);
 
   // Construct static base HTML string ONCE so WebView source prop NEVER changes
   const htmlContent = useMemo(() => {
+    if (!assetUris) return '';
     return `
 <!DOCTYPE html>
 <html>
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf_viewer.min.css">
+  <script src="${assetUris.pdfJsUri}"></script>
+  <link rel="stylesheet" href="${assetUris.pdfViewerCssUri}">
   <style>
     :root {
       --bg-color: #000000;
       --side-padding: 0%;
       --canvas-filter: none;
+      --dim-opacity: 0;
+      --warmth-opacity: 0;
     }
 
     * {
@@ -336,6 +449,60 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       font-weight: 600;
       opacity: 0.85;
     }
+
+    .highlight-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .pdf-highlight {
+      position: absolute;
+      border-radius: 2px;
+      pointer-events: none;
+    }
+
+    .page-container .textLayer span.search-match {
+      background-color: rgba(255, 193, 7, 0.42) !important;
+      border-radius: 2px;
+    }
+
+    .page-container .textLayer span.search-match-active {
+      background-color: rgba(255, 87, 34, 0.6) !important;
+      outline: 1.5px solid rgba(255, 87, 34, 0.9);
+      border-radius: 2px;
+    }
+
+    #dim-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background-color: #000000;
+      opacity: var(--dim-opacity);
+      pointer-events: none;
+      z-index: 900;
+      transition: opacity 0.08s linear;
+    }
+
+    #warmth-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background-color: rgb(255, 147, 41);
+      mix-blend-mode: multiply;
+      opacity: var(--warmth-opacity);
+      pointer-events: none;
+      z-index: 901;
+      transition: opacity 0.08s linear;
+    }
   </style>
 </head>
 <body>
@@ -344,6 +511,8 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       <div class="loading-text" id="loader">Preparing PDF Document...</div>
     </div>
   </div>
+  <div id="dim-overlay"></div>
+  <div id="warmth-overlay"></div>
 
   <script>
     // Forward console logs to React Native
@@ -374,10 +543,10 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
     console.log('[WebView HTML] Initializing WebView PDF script...');
 
     if (typeof pdfjsLib !== 'undefined') {
-      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-      console.log('[WebView HTML] PDF.js workerSrc set successfully.');
+      pdfjsLib.GlobalWorkerOptions.workerSrc = ${JSON.stringify(assetUris.pdfWorkerUri)};
+      console.log('[WebView HTML] Offline PDF.js workerSrc set successfully.');
     } else {
-      console.error('[WebView HTML] ERROR: pdfjsLib is undefined! Check CDN network.');
+      console.error('[WebView HTML] ERROR: pdfjsLib is undefined! Local asset failed to load.');
     }
 
     let pdfDoc = null;
@@ -388,6 +557,15 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
     let isInitialJumpDone = false;
     let isCoverGenerated = false;
     let currentSidePadding = 0;
+
+    // Annotations, Search, Password state
+    let savedHighlights = [];
+    let pendingPasswordCallback = null;
+    let searchQuery = '';
+    let searchMatches = [];
+    let activeSearchIdx = -1;
+    let searchGeneration = 0;
+    let lastReportedSelection = false;
 
     // Gesture & Animation queue for Single Page mode (glitch-free back-to-back swiping)
     let isTransitioning = false;
@@ -431,11 +609,95 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
     }
 
     window.checkAndLoadPDF = function() {
+      if (window.__PDF_INITIAL_HIGHLIGHTS__) {
+        savedHighlights = Array.isArray(window.__PDF_INITIAL_HIGHLIGHTS__) ? window.__PDF_INITIAL_HIGHLIGHTS__ : [];
+      }
       if (window.__PDF_FILE_URI__ && !pdfDoc) {
         console.log('[WebView HTML] checkAndLoadPDF triggered with URI:', window.__PDF_FILE_URI__);
         initPDFFromFileUri(window.__PDF_FILE_URI__, window.__PDF_INITIAL_PAGE__, window.__PDF_INITIAL_SETTINGS__);
       }
     };
+
+    function createLoadingTask(buffer, fileUri, useWorker) {
+      const opts = buffer
+        ? { data: buffer, disableWorker: !useWorker }
+        : { url: fileUri, disableRange: true, disableStream: true, disableWorker: !useWorker };
+      const task = pdfjsLib.getDocument(opts);
+      task.onPassword = function(updatePassword, reason) {
+        pendingPasswordCallback = updatePassword;
+        const incorrect = typeof pdfjsLib !== 'undefined' && pdfjsLib.PasswordResponses
+          ? reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD
+          : reason === 2;
+        if (window.ReactNativeWebView) {
+          window.ReactNativeWebView.postMessage(JSON.stringify({
+            type: 'PASSWORD_REQUIRED',
+            incorrect: Boolean(incorrect)
+          }));
+        }
+      };
+      return task;
+    }
+
+    window.submitPassword = function(pwd) {
+      if (typeof pendingPasswordCallback === 'function') {
+        const cb = pendingPasswordCallback;
+        pendingPasswordCallback = null;
+        cb(pwd);
+      }
+    };
+
+    async function extractOutline(doc) {
+      try {
+        const rawOutline = await doc.getOutline();
+        if (!rawOutline || !Array.isArray(rawOutline) || rawOutline.length === 0) {
+          if (window.ReactNativeWebView) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'OUTLINE_READY', outline: [] }));
+          }
+          return;
+        }
+
+        async function resolvePageNumber(dest) {
+          try {
+            let resolved = dest;
+            if (typeof dest === 'string') {
+              resolved = await doc.getDestination(dest);
+            }
+            if (Array.isArray(resolved) && resolved.length > 0) {
+              const ref = resolved[0];
+              if (typeof ref === 'number') return ref + 1;
+              if (ref && typeof ref === 'object') {
+                const idx = await doc.getPageIndex(ref);
+                return idx + 1;
+              }
+            }
+          } catch (_) {}
+          return 1;
+        }
+
+        async function walk(items, level) {
+          const result = [];
+          for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            const page = item.dest ? await resolvePageNumber(item.dest) : 1;
+            const children = item.items && item.items.length > 0 ? await walk(item.items, level + 1) : [];
+            result.push({
+              title: (item.title || 'Untitled').trim(),
+              page: Math.max(1, Math.min(doc.numPages, page)),
+              level: level,
+              children: children
+            });
+          }
+          return result;
+        }
+
+        const outline = await walk(rawOutline, 0);
+        if (window.ReactNativeWebView) {
+          window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'OUTLINE_READY', outline: outline }));
+        }
+      } catch (outlineErr) {
+        console.warn('[WebView HTML] Failed to extract outline:', outlineErr);
+      }
+    }
 
     async function initPDFFromFileUri(fileUri, initialPage, initialSettings) {
       console.log('[WebView HTML] initPDFFromFileUri called:', fileUri);
@@ -458,30 +720,32 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
           }
         }
 
-        let loadingTask;
-        if (buffer) {
-          loadingTask = pdfjsLib.getDocument({
-            data: buffer,
-            cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
-            cMapPacked: true
-          });
-        } else {
-          loadingTask = pdfjsLib.getDocument({
-            url: fileUri,
-            cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
-            cMapPacked: true,
-            disableRange: true,
-            disableStream: true
-          });
+        let passwordPrompted = false;
+        let loadingTask = createLoadingTask(buffer, fileUri, true);
+        const origOnPw = loadingTask.onPassword;
+        loadingTask.onPassword = function(cb, reason) {
+          passwordPrompted = true;
+          origOnPw(cb, reason);
+        };
+
+        try {
+          pdfDoc = await loadingTask.promise;
+        } catch (workerErr) {
+          if (passwordPrompted || (workerErr && workerErr.name === 'PasswordException')) {
+            throw workerErr;
+          }
+          console.warn('[WebView HTML] Worker init failed, falling back to disableWorker: true', workerErr);
+          loadingTask = createLoadingTask(buffer, fileUri, false);
+          pdfDoc = await loadingTask.promise;
         }
 
-        pdfDoc = await loadingTask.promise;
         totalPages = pdfDoc.numPages;
         console.log('[WebView HTML] PDF loaded & parsed! Total pages:', totalPages);
 
         if (loader) loader.style.display = 'none';
         renderView();
         notifyPageChange();
+        extractOutline(pdfDoc);
 
         // If not starting on page 1, schedule offscreen thumbnail extraction once initial page renders
         if (currentPage > 1) {
@@ -698,6 +962,14 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
         pageContainer.appendChild(canvas);
       }
 
+      let highlightLayer = pageContainer.querySelector('.highlight-layer');
+      if (!highlightLayer) {
+        highlightLayer = document.createElement('div');
+        highlightLayer.className = 'highlight-layer';
+        highlightLayer.id = 'highlight-layer-' + pageNum;
+        pageContainer.appendChild(highlightLayer);
+      }
+
       let textLayer = pageContainer.querySelector('.textLayer');
       if (!textLayer) {
         textLayer = document.createElement('div');
@@ -839,6 +1111,9 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
 
         await renderPromise;
         if (textPromise) await textPromise;
+
+        renderHighlightsForPage(pageNum);
+        applySearchHighlightsToPage(pageNum);
 
         if (wrapper && readingMode === 'long_strip') {
           wrapper.style.minHeight = 'auto';
@@ -1205,8 +1480,269 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
           handleDoubleTapZoom(0, 0);
         }
       }
+
+      if (s.brightnessDim !== undefined) {
+        const dimVal = Math.max(0, Math.min(70, Number(s.brightnessDim) || 0));
+        root.style.setProperty('--dim-opacity', String(dimVal / 100));
+      }
+
+      if (s.warmthFilter !== undefined) {
+        const warmthVal = Math.max(0, Math.min(60, Number(s.warmthFilter) || 0));
+        root.style.setProperty('--warmth-opacity', String(warmthVal / 100));
+      }
     }
     window.applyDynamicSettings = applyDynamicSettings;
+
+    // --- Persistent Highlights Rendering ---
+    const HIGHLIGHT_COLOR_MAP = {
+      yellow: 'rgba(255, 235, 59, 0.42)',
+      green: 'rgba(76, 175, 80, 0.38)',
+      blue: 'rgba(33, 150, 243, 0.38)',
+      pink: 'rgba(233, 30, 99, 0.36)',
+    };
+
+    function renderHighlightsForPage(pageNum) {
+      const layer = document.getElementById('highlight-layer-' + pageNum);
+      if (!layer) return;
+      layer.innerHTML = '';
+      const pageHighlights = savedHighlights.filter((h) => h.page === pageNum);
+      pageHighlights.forEach((hl) => {
+        const bg = HIGHLIGHT_COLOR_MAP[hl.color] || HIGHLIGHT_COLOR_MAP.yellow;
+        (hl.rects || []).forEach((r) => {
+          const div = document.createElement('div');
+          div.className = 'pdf-highlight';
+          div.style.left = (r.x * 100) + '%';
+          div.style.top = (r.y * 100) + '%';
+          div.style.width = (r.width * 100) + '%';
+          div.style.height = (r.height * 100) + '%';
+          div.style.backgroundColor = bg;
+          layer.appendChild(div);
+        });
+      });
+    }
+
+    window.refreshHighlights = function(list) {
+      savedHighlights = Array.isArray(list) ? list : [];
+      renderedPages.forEach((p) => renderHighlightsForPage(p));
+    };
+
+    // --- Text Selection Detection ---
+    let selectionDebounceTimer = null;
+    function reportCurrentSelection() {
+      const sel = window.getSelection();
+      const text = sel ? sel.toString().trim() : '';
+      if (!sel || sel.rangeCount === 0 || text.length === 0) {
+        if (lastReportedSelection) {
+          lastReportedSelection = false;
+          if (window.ReactNativeWebView) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'TEXT_SELECTED', cleared: true }));
+          }
+        }
+        return;
+      }
+
+      let node = sel.anchorNode;
+      while (node && node.nodeType !== 1) {
+        node = node.parentNode;
+      }
+      const pageContainer = node && node.closest ? node.closest('.page-container') : null;
+      if (!pageContainer || !pageContainer.id) return;
+
+      const pageNum = parseInt(pageContainer.id.replace('page-container-', ''), 10);
+      if (!pageNum || isNaN(pageNum)) return;
+
+      const pageRect = pageContainer.getBoundingClientRect();
+      if (!pageRect || pageRect.width <= 0 || pageRect.height <= 0) return;
+
+      const range = sel.getRangeAt(0);
+      const clientRects = Array.from(range.getClientRects());
+      const rects = [];
+      for (let i = 0; i < clientRects.length; i++) {
+        const cr = clientRects[i];
+        if (cr.width < 2 || cr.height < 2) continue;
+        const x = Math.max(0, Math.min(1, (cr.left - pageRect.left) / pageRect.width));
+        const y = Math.max(0, Math.min(1, (cr.top - pageRect.top) / pageRect.height));
+        const w = Math.max(0, Math.min(1 - x, cr.width / pageRect.width));
+        const h = Math.max(0, Math.min(1 - y, cr.height / pageRect.height));
+        if (w > 0 && h > 0) {
+          rects.push({ x: x, y: y, width: w, height: h });
+        }
+      }
+
+      if (rects.length > 0) {
+        lastReportedSelection = true;
+        if (window.ReactNativeWebView) {
+          window.ReactNativeWebView.postMessage(JSON.stringify({
+            type: 'TEXT_SELECTED',
+            page: pageNum,
+            text: text,
+            rects: rects
+          }));
+        }
+      }
+    }
+
+    document.addEventListener('selectionchange', () => {
+      if (selectionDebounceTimer) clearTimeout(selectionDebounceTimer);
+      selectionDebounceTimer = setTimeout(reportCurrentSelection, 200);
+    });
+
+    window.clearTextSelection = function() {
+      const sel = window.getSelection();
+      if (sel) sel.removeAllRanges();
+      lastReportedSelection = false;
+    };
+
+    // --- In-PDF Full-Text Search ---
+    function clearSearchHighlights() {
+      const spans = document.querySelectorAll('.textLayer span.search-match, .textLayer span.search-match-active');
+      spans.forEach((sp) => {
+        sp.classList.remove('search-match');
+        sp.classList.remove('search-match-active');
+      });
+    }
+
+    function applySearchHighlightsToPage(pageNum) {
+      const textLayer = document.getElementById('text-layer-' + pageNum);
+      if (!textLayer) return;
+      const existing = textLayer.querySelectorAll('span.search-match, span.search-match-active');
+      existing.forEach((sp) => {
+        sp.classList.remove('search-match');
+        sp.classList.remove('search-match-active');
+      });
+
+      if (!searchQuery || searchMatches.length === 0) return;
+      const qLower = searchQuery.toLowerCase();
+      const activeMatch = activeSearchIdx >= 0 ? searchMatches[activeSearchIdx] : null;
+      const spans = Array.from(textLayer.querySelectorAll('span'));
+      if (spans.length === 0) return;
+
+      // Build virtual joined text across spans (matching getTextContent().items.join(' '))
+      const spanRanges = [];
+      let cursor = 0;
+      const parts = [];
+      for (let i = 0; i < spans.length; i++) {
+        const str = spans[i].textContent || '';
+        const start = cursor;
+        const end = start + str.length;
+        spanRanges.push({ sp: spans[i], start: start, end: end });
+        parts.push(str);
+        cursor = end + 1; // +1 for joining space
+      }
+      const joinedLower = parts.join(' ').toLowerCase();
+
+      let pos = joinedLower.indexOf(qLower);
+      let matchCounter = 0;
+      while (pos !== -1) {
+        const matchEnd = pos + qLower.length;
+        const isActive = Boolean(
+          activeMatch && activeMatch.page === pageNum && matchCounter === activeMatch.matchIndexInPage
+        );
+        for (let i = 0; i < spanRanges.length; i++) {
+          const sr = spanRanges[i];
+          if (sr.end > pos && sr.start < matchEnd) {
+            sr.sp.classList.add('search-match');
+            if (isActive) {
+              sr.sp.classList.add('search-match-active');
+            }
+          }
+          if (sr.start >= matchEnd) break;
+        }
+        matchCounter++;
+        pos = joinedLower.indexOf(qLower, matchEnd);
+      }
+    }
+
+    function postSearchResults() {
+      if (window.ReactNativeWebView) {
+        const activeMatch = activeSearchIdx >= 0 && searchMatches[activeSearchIdx] ? searchMatches[activeSearchIdx] : null;
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          type: 'SEARCH_RESULTS',
+          total: searchMatches.length,
+          currentIndex: activeMatch ? activeSearchIdx + 1 : 0,
+          activePage: activeMatch ? activeMatch.page : 0
+        }));
+      }
+    }
+
+    function focusActiveSearchMatch() {
+      if (activeSearchIdx < 0 || activeSearchIdx >= searchMatches.length) return;
+      const match = searchMatches[activeSearchIdx];
+      if (match.page !== currentPage) {
+        jumpToPage(match.page);
+      }
+      renderedPages.forEach((p) => applySearchHighlightsToPage(p));
+      if (readingMode === 'long_strip') {
+        const activeSpan = document.querySelector('#text-layer-' + match.page + ' span.search-match-active');
+        if (activeSpan && typeof activeSpan.scrollIntoView === 'function') {
+          activeSpan.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }
+      postSearchResults();
+    }
+
+    window.searchPDF = async function(query) {
+      searchGeneration++;
+      const gen = searchGeneration;
+      searchQuery = (query || '').trim();
+      searchMatches = [];
+      activeSearchIdx = -1;
+      clearSearchHighlights();
+
+      if (!searchQuery || !pdfDoc) {
+        postSearchResults();
+        return;
+      }
+
+      const qLower = searchQuery.toLowerCase();
+      for (let p = 1; p <= totalPages; p++) {
+        if (gen !== searchGeneration) return;
+        try {
+          const page = await pdfDoc.getPage(p);
+          const tc = await page.getTextContent();
+          const fullText = tc.items.map((it) => it.str || '').join(' ').toLowerCase();
+          let pos = fullText.indexOf(qLower);
+          let matchInPage = 0;
+          while (pos !== -1) {
+            searchMatches.push({ page: p, matchIndexInPage: matchInPage });
+            matchInPage++;
+            pos = fullText.indexOf(qLower, pos + qLower.length);
+          }
+        } catch (_) {}
+        if (p % 5 === 0) {
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+
+      if (gen !== searchGeneration) return;
+      if (searchMatches.length > 0) {
+        activeSearchIdx = 0;
+        focusActiveSearchMatch();
+      } else {
+        postSearchResults();
+      }
+    };
+
+    window.nextSearchMatch = function() {
+      if (searchMatches.length === 0) return;
+      activeSearchIdx = (activeSearchIdx + 1) % searchMatches.length;
+      focusActiveSearchMatch();
+    };
+
+    window.prevSearchMatch = function() {
+      if (searchMatches.length === 0) return;
+      activeSearchIdx = (activeSearchIdx - 1 + searchMatches.length) % searchMatches.length;
+      focusActiveSearchMatch();
+    };
+
+    window.clearSearch = function() {
+      searchGeneration++;
+      searchQuery = '';
+      searchMatches = [];
+      activeSearchIdx = -1;
+      clearSearchHighlights();
+      postSearchResults();
+    };
 
     let lastWindowWidth = window.innerWidth;
     window.addEventListener('resize', () => {
@@ -1248,7 +1784,7 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
 </body>
 </html>
     `;
-  }, [book.id]);
+  }, [book.id, assetUris]);
 
   const handleMessage = (event: any) => {
     try {
@@ -1265,6 +1801,34 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
         if (onCoverGenerated && data.coverUrl) {
           onCoverGenerated(data.coverUrl);
         }
+      } else if (data.type === 'OUTLINE_READY') {
+        if (onOutlineReady && Array.isArray(data.outline)) {
+          onOutlineReady(data.outline);
+        }
+      } else if (data.type === 'SEARCH_RESULTS') {
+        if (onSearchResults) {
+          onSearchResults({
+            total: data.total || 0,
+            currentIndex: data.currentIndex || 0,
+            activePage: data.activePage || 0,
+          });
+        }
+      } else if (data.type === 'TEXT_SELECTED') {
+        if (onTextSelected) {
+          if (data.cleared) {
+            onTextSelected(null);
+          } else if (data.text && data.page && Array.isArray(data.rects)) {
+            onTextSelected({
+              page: data.page,
+              text: data.text,
+              rects: data.rects,
+            });
+          }
+        }
+      } else if (data.type === 'PASSWORD_REQUIRED') {
+        if (onPasswordRequired) {
+          onPasswordRequired(Boolean(data.incorrect));
+        }
       }
     } catch (e) {
       console.error('[PdfViewerCanvas handleMessage] Error:', e);
@@ -1274,6 +1838,10 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
   const handleWebViewLoad = () => {
     pdfLoadedRef.current = true;
   };
+
+  if (!assetUris) {
+    return <View style={styles.container} />;
+  }
 
   return (
     <View style={styles.container}>

@@ -1,5 +1,31 @@
 export type StatusType = 'unread' | 'reading' | 'completed';
 
+export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink';
+
+export interface HighlightRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface Highlight {
+  id: string;
+  page: number;
+  text: string;
+  color: HighlightColor;
+  rects: HighlightRect[];
+  note?: string;
+  createdAt: string;
+}
+
+export interface TocItem {
+  title: string;
+  page: number;
+  level: number;
+  children?: TocItem[];
+}
+
 export interface Bookmark {
   id: string;
   page: number;
@@ -26,6 +52,7 @@ export interface Book {
   status: StatusType;
   rating?: number;
   bookmarks: Bookmark[];
+  highlights?: Highlight[];
   readingTimeMinutes: number;
   readingTimeSeconds?: number;
   isFavorite?: boolean;
@@ -74,6 +101,8 @@ export interface ReaderSettings {
   incognitoMode?: boolean;
   grayscale?: boolean;
   inverted?: boolean;
+  brightnessDim?: number; // 0-70 (%)
+  warmthFilter?: number; // 0-60 (%)
   tabletUiMode?: 'auto' | 'always' | 'landscape' | 'never';
 }
 

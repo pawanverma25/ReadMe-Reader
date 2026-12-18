@@ -26,6 +26,8 @@ export const INITIAL_SETTINGS: ReaderSettings = {
   incognitoMode: false,
   grayscale: false,
   inverted: false,
+  brightnessDim: 0,
+  warmthFilter: 0,
 };
 
 // Clean default state without dummy books

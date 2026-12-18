@@ -1,9 +1,9 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Modal,
-  PanResponder,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   Text,
@@ -14,18 +14,31 @@ import {
 import { BlurView } from 'expo-blur';
 import * as Sharing from 'expo-sharing';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Book, Bookmark as BookmarkType, ReaderSettings, ReaderTheme, ReadingMode } from '../../types';
+import {
+  Book,
+  Bookmark as BookmarkType,
+  Highlight,
+  HighlightColor,
+  ReaderSettings,
+  ReaderTheme,
+  ReadingMode,
+  TocItem,
+} from '../../types';
+import { SearchResultsPayload, TextSelectionPayload } from './PdfViewerCanvas';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useLibrary } from '../../contexts/LibraryContext';
 import {
   ArrowLeft,
   Bookmark,
   BookmarkCheck,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   Edit3,
+  Highlighter,
   ListOrdered,
   MessageSquare,
+  Search,
   Share2,
   SlidersHorizontal,
   Trash2,
@@ -39,13 +52,41 @@ interface ReaderOverlayProps {
   currentPage: number;
   totalPages: number;
   visible: boolean;
+  outline?: TocItem[];
+  searchResults?: SearchResultsPayload;
+  selectedTextPayload?: TextSelectionPayload | null;
   onBack: () => void;
   onPageSelect: (page: number) => void;
   onToggleBookmark: () => void;
   onUpdateSettings: (newSettings: Partial<ReaderSettings>) => void;
+  onSearch?: (query: string) => void;
+  onNextSearchMatch?: () => void;
+  onPrevSearchMatch?: () => void;
+  onClearSearch?: () => void;
+  onAddHighlight?: (color: HighlightColor, note?: string) => void;
+  onClearSelection?: () => void;
 }
 
 type ReaderSheetTab = 'reading_mode' | 'general' | 'custom_filter';
+type DrawerTab = 'contents' | 'bookmarks' | 'highlights';
+
+const HIGHLIGHT_SWATCHES: { color: HighlightColor; hex: string }[] = [
+  { color: 'yellow', hex: '#FDD835' },
+  { color: 'green', hex: '#43A047' },
+  { color: 'blue', hex: '#1E88E5' },
+  { color: 'pink', hex: '#E91E63' },
+];
+
+function flattenOutline(items: TocItem[]): TocItem[] {
+  const flat: TocItem[] = [];
+  for (const item of items) {
+    flat.push(item);
+    if (item.children && item.children.length > 0) {
+      flat.push(...flattenOutline(item.children));
+    }
+  }
+  return flat;
+}
 
 export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
   book,
@@ -53,26 +94,94 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
   currentPage,
   totalPages,
   visible,
+  outline = [],
+  searchResults = { total: 0, currentIndex: 0, activePage: 0 },
+  selectedTextPayload = null,
   onBack,
   onPageSelect,
   onToggleBookmark,
   onUpdateSettings,
+  onSearch,
+  onNextSearchMatch,
+  onPrevSearchMatch,
+  onClearSearch,
+  onAddHighlight,
+  onClearSelection,
 }) => {
   const { colors } = useTheme();
-  const { updateBookmarkNote, deleteBookmark } = useLibrary();
+  const { updateBookmarkNote, deleteBookmark, updateHighlightNote, deleteHighlight } = useLibrary();
   const insets = useSafeAreaInsets();
   const [showJumpModal, setShowJumpModal] = useState(false);
   const [jumpPageInput, setJumpPageInput] = useState('');
   const [showBookmarksDrawer, setShowBookmarksDrawer] = useState(false);
+  const [activeDrawerTab, setActiveDrawerTab] = useState<DrawerTab>('bookmarks');
   const [showReaderSettingsSheet, setShowReaderSettingsSheet] = useState(false);
   const [activeSheetTab, setActiveSheetTab] = useState<ReaderSheetTab>('reading_mode');
   const [editingBookmark, setEditingBookmark] = useState<BookmarkType | null>(null);
   const [bookmarkNoteInput, setBookmarkNoteInput] = useState('');
 
-  if (!visible) return null;
+  // Search bar state
+  const [searchMode, setSearchMode] = useState(false);
+  const [searchInput, setSearchInput] = useState('');
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Highlight note creation / editing state
+  const [newHighlightNoteModal, setNewHighlightNoteModal] = useState(false);
+  const [newHighlightColor, setNewHighlightColor] = useState<HighlightColor>('yellow');
+  const [newHighlightNoteInput, setNewHighlightNoteInput] = useState('');
+  const [editingHighlight, setEditingHighlight] = useState<Highlight | null>(null);
+  const [editHighlightNoteInput, setEditHighlightNoteInput] = useState('');
+  const [editHighlightColor, setEditHighlightColor] = useState<HighlightColor>('yellow');
+
+  useEffect(() => {
+    return () => {
+      if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+    };
+  }, []);
+
+  if (!visible && !selectedTextPayload && !newHighlightNoteModal) return null;
 
   const isBookmarked = book.bookmarks.some((b) => b.page === currentPage);
   const progressPct = Math.round((currentPage / (totalPages || 1)) * 100);
+  const flatOutline = flattenOutline(outline);
+  const highlightsList = book.highlights || [];
+
+  const handleSearchTextChange = (text: string) => {
+    setSearchInput(text);
+    if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+    searchDebounceRef.current = setTimeout(() => {
+      onSearch?.(text);
+    }, 350);
+  };
+
+  const handleCloseSearch = () => {
+    setSearchMode(false);
+    setSearchInput('');
+    onClearSearch?.();
+  };
+
+  const handleShareSelectedText = async () => {
+    if (!selectedTextPayload?.text) return;
+    try {
+      await Share.share({ message: selectedTextPayload.text });
+      onClearSelection?.();
+    } catch (err) {
+      console.warn('[ReaderOverlay] Share selected text error:', err);
+    }
+  };
+
+  const handleSaveNewHighlightWithNote = () => {
+    onAddHighlight?.(newHighlightColor, newHighlightNoteInput.trim());
+    setNewHighlightNoteModal(false);
+    setNewHighlightNoteInput('');
+  };
+
+  const handleSaveEditedHighlight = async () => {
+    if (!editingHighlight) return;
+    await updateHighlightNote(book.id, editingHighlight.id, editHighlightNoteInput.trim(), editHighlightColor);
+    setEditingHighlight(null);
+    setEditHighlightNoteInput('');
+  };
 
   const handleJumpSubmit = () => {
     const pageNum = parseInt(jumpPageInput, 10);
@@ -122,75 +231,181 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
   return (
     <View style={styles.overlayContainer} pointerEvents="box-none">
       {/* Top Header Bar with Safe Area Top Inset */}
-      <View
-        style={[
-          styles.topBar,
-          {
-            backgroundColor: colors.surface,
-            paddingTop: topPadding,
-            height: 56 + topPadding,
-          },
-        ]}
-      >
-        <TouchableOpacity style={styles.iconBtn} onPress={onBack} activeOpacity={0.7}>
-          <ArrowLeft size={22} color={colors.textPrimary} />
-        </TouchableOpacity>
+      {visible && (
+        <View
+          style={[
+            styles.topBar,
+            {
+              backgroundColor: colors.surface,
+              paddingTop: topPadding,
+              height: 56 + topPadding,
+            },
+          ]}
+        >
+          {searchMode ? (
+            <View style={styles.searchBarRow}>
+              <TouchableOpacity style={styles.iconBtn} onPress={handleCloseSearch} activeOpacity={0.7}>
+                <ArrowLeft size={20} color={colors.textPrimary} />
+              </TouchableOpacity>
+              <TextInput
+                style={[
+                  styles.searchInput,
+                  { color: colors.textPrimary, backgroundColor: colors.surfaceVariant, borderColor: colors.border },
+                ]}
+                value={searchInput}
+                onChangeText={handleSearchTextChange}
+                onSubmitEditing={() => onSearch?.(searchInput)}
+                placeholder="Search in PDF..."
+                placeholderTextColor={colors.textSecondary}
+                returnKeyType="search"
+                autoFocus
+              />
+              <Text style={[styles.searchCounter, { color: colors.textSecondary }]}>
+                {searchResults.total > 0 ? `${searchResults.currentIndex}/${searchResults.total}` : '0/0'}
+              </Text>
+              <TouchableOpacity
+                style={styles.iconBtn}
+                onPress={onPrevSearchMatch}
+                disabled={searchResults.total === 0}
+                activeOpacity={0.7}
+              >
+                <ChevronLeft size={20} color={searchResults.total > 0 ? colors.textPrimary : colors.border} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.iconBtn}
+                onPress={onNextSearchMatch}
+                disabled={searchResults.total === 0}
+                activeOpacity={0.7}
+              >
+                <ChevronRight size={20} color={searchResults.total > 0 ? colors.textPrimary : colors.border} />
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <>
+              <TouchableOpacity style={styles.iconBtn} onPress={onBack} activeOpacity={0.7}>
+                <ArrowLeft size={22} color={colors.textPrimary} />
+              </TouchableOpacity>
 
-        <View style={styles.headerTitleContainer}>
-          <Text style={[styles.bookTitle, { color: colors.textPrimary }]} numberOfLines={1}>
-            {book.title}
-          </Text>
-          <Text style={[styles.bookAuthor, { color: colors.textSecondary }]} numberOfLines={1}>
-            {book.author}
-          </Text>
+              <View style={styles.headerTitleContainer}>
+                <Text style={[styles.bookTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+                  {book.title}
+                </Text>
+                <Text style={[styles.bookAuthor, { color: colors.textSecondary }]} numberOfLines={1}>
+                  {book.author}
+                </Text>
+              </View>
+
+              <View style={styles.topActions}>
+                <TouchableOpacity
+                  style={styles.iconBtn}
+                  onPress={() => setSearchMode(true)}
+                  activeOpacity={0.7}
+                  accessibilityLabel="Search in PDF"
+                >
+                  <Search size={21} color={colors.textPrimary} />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.iconBtn}
+                  onPress={handleOpenWith}
+                  activeOpacity={0.7}
+                  accessibilityLabel="Open with or Share"
+                >
+                  <Share2 size={21} color={colors.textPrimary} />
+                </TouchableOpacity>
+
+                <TouchableOpacity style={styles.iconBtn} onPress={onToggleBookmark} activeOpacity={0.7}>
+                  {isBookmarked ? (
+                    <BookmarkCheck size={21} color={colors.primary} />
+                  ) : (
+                    <Bookmark size={21} color={colors.textPrimary} />
+                  )}
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.iconBtn}
+                  onPress={() => setShowBookmarksDrawer(true)}
+                  activeOpacity={0.7}
+                >
+                  <ListOrdered size={21} color={colors.textPrimary} />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.iconBtn}
+                  onPress={() => setShowReaderSettingsSheet(true)}
+                  activeOpacity={0.7}
+                >
+                  <SlidersHorizontal size={21} color={colors.textPrimary} />
+                </TouchableOpacity>
+              </View>
+            </>
+          )}
         </View>
+      )}
 
-        <View style={styles.topActions}>
-          <TouchableOpacity
-            style={styles.iconBtn}
-            onPress={handleOpenWith}
-            activeOpacity={0.7}
-            accessibilityLabel="Open with or Share"
-          >
-            <Share2 size={22} color={colors.textPrimary} />
+      {/* Floating Text Selection Action Bar */}
+      {Boolean(selectedTextPayload) && (
+        <View
+          style={[
+            styles.selectionBar,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              bottom: (visible ? 74 : 20) + bottomPadding,
+            },
+          ]}
+        >
+          <TouchableOpacity style={styles.selectionActionBtn} onPress={handleShareSelectedText} activeOpacity={0.7}>
+            <Share2 size={15} color={colors.textPrimary} />
+            <Text style={[styles.selectionActionText, { color: colors.textPrimary }]}>Share</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.iconBtn} onPress={onToggleBookmark} activeOpacity={0.7}>
-            {isBookmarked ? (
-              <BookmarkCheck size={22} color={colors.primary} />
-            ) : (
-              <Bookmark size={22} color={colors.textPrimary} />
-            )}
-          </TouchableOpacity>
+          <View style={[styles.selectionDivider, { backgroundColor: colors.border }]} />
+
+          <View style={styles.swatchesRow}>
+            {HIGHLIGHT_SWATCHES.map((sw) => (
+              <TouchableOpacity
+                key={sw.color}
+                style={[styles.colorSwatch, { backgroundColor: sw.hex }]}
+                onPress={() => onAddHighlight?.(sw.color)}
+                activeOpacity={0.8}
+                accessibilityLabel={`Highlight ${sw.color}`}
+              />
+            ))}
+          </View>
+
+          <View style={[styles.selectionDivider, { backgroundColor: colors.border }]} />
 
           <TouchableOpacity
-            style={styles.iconBtn}
-            onPress={() => setShowBookmarksDrawer(true)}
+            style={styles.selectionActionBtn}
+            onPress={() => {
+              setNewHighlightColor('yellow');
+              setNewHighlightNoteInput('');
+              setNewHighlightNoteModal(true);
+            }}
             activeOpacity={0.7}
           >
-            <ListOrdered size={22} color={colors.textPrimary} />
+            <Edit3 size={16} color={colors.primary} />
+            <Text style={[styles.selectionActionText, { color: colors.primary }]}>+ Note</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.iconBtn}
-            onPress={() => setShowReaderSettingsSheet(true)}
-            activeOpacity={0.7}
-          >
-            <SlidersHorizontal size={22} color={colors.textPrimary} />
+          <TouchableOpacity style={styles.selectionCloseBtn} onPress={onClearSelection} activeOpacity={0.7}>
+            <X size={16} color={colors.textSecondary} />
           </TouchableOpacity>
         </View>
-      </View>
+      )}
 
       {/* Clean Bottom Control HUD Bar with Safe Area Bottom Inset */}
-      <View
-        style={[
-          styles.bottomBar,
-          {
-            backgroundColor: colors.surface,
-            paddingBottom: bottomPadding,
-          },
-        ]}
-      >
+      {visible && (
+        <View
+          style={[
+            styles.bottomBar,
+            {
+              backgroundColor: colors.surface,
+              paddingBottom: bottomPadding,
+            },
+          ]}
+        >
         <View style={styles.pageStatusRow}>
           <TouchableOpacity
             style={styles.pageNavBtn}
@@ -224,7 +439,8 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
             />
           </TouchableOpacity>
         </View>
-      </View>
+        </View>
+      )}
 
       {/* Jump To Page Dialog */}
       <Modal visible={showJumpModal} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowJumpModal(false)}>
@@ -269,95 +485,241 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
         </View>
       </Modal>
 
-      {/* Side Drawer Bookmarks Panel */}
+      {/* 3-Tab Side Drawer: Contents | Bookmarks | Highlights */}
       <Modal visible={showBookmarksDrawer} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowBookmarksDrawer(false)}>
         <View style={styles.drawerOverlay}>
           <BlurView intensity={35} tint="dark" style={StyleSheet.absoluteFill} />
           <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={() => setShowBookmarksDrawer(false)} />
           <View style={[styles.bookmarksDrawer, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <View style={[styles.drawerHeader, { borderBottomColor: colors.border }]}>
-              <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
-                Bookmarks ({book.bookmarks.length})
-              </Text>
-              <TouchableOpacity onPress={() => setShowBookmarksDrawer(false)}>
+              <View style={styles.drawerTabsRow}>
+                <TouchableOpacity
+                  style={[styles.drawerTabBtn, activeDrawerTab === 'contents' && { borderBottomColor: colors.primary, borderBottomWidth: 2 }]}
+                  onPress={() => setActiveDrawerTab('contents')}
+                >
+                  <Text numberOfLines={1} style={[styles.drawerTabText, { color: activeDrawerTab === 'contents' ? colors.primary : colors.textSecondary }]}>
+                    Contents
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerTabBtn, activeDrawerTab === 'bookmarks' && { borderBottomColor: colors.primary, borderBottomWidth: 2 }]}
+                  onPress={() => setActiveDrawerTab('bookmarks')}
+                >
+                  <Text numberOfLines={1} style={[styles.drawerTabText, { color: activeDrawerTab === 'bookmarks' ? colors.primary : colors.textSecondary }]}>
+                    Bookmarks ({book.bookmarks.length})
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerTabBtn, activeDrawerTab === 'highlights' && { borderBottomColor: colors.primary, borderBottomWidth: 2 }]}
+                  onPress={() => setActiveDrawerTab('highlights')}
+                >
+                  <Text numberOfLines={1} style={[styles.drawerTabText, { color: activeDrawerTab === 'highlights' ? colors.primary : colors.textSecondary }]}>
+                    Highlights ({highlightsList.length})
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              <TouchableOpacity onPress={() => setShowBookmarksDrawer(false)} style={{ padding: 4 }}>
                 <X size={22} color={colors.textPrimary} />
               </TouchableOpacity>
             </View>
 
             <ScrollView contentContainerStyle={styles.bookmarksListContent} showsVerticalScrollIndicator={false}>
-              {book.bookmarks.length === 0 ? (
-                <View style={styles.emptyBmBox}>
-                  <Bookmark size={40} color={colors.textSecondary} style={{ opacity: 0.4 }} />
-                  <Text style={[styles.emptyBmText, { color: colors.textSecondary }]}>
-                    No saved bookmarks for this book yet. Tap the bookmark icon in the top header to pin your favorite pages!
-                  </Text>
-                </View>
-              ) : (
-                book.bookmarks.map((bm) => (
-                  <View
-                    key={bm.id}
-                    style={[
-                      styles.bookmarkCard,
-                      { backgroundColor: colors.surface, borderColor: colors.border },
-                    ]}
-                  >
+              {activeDrawerTab === 'contents' && (
+                flatOutline.length === 0 ? (
+                  <View style={styles.emptyBmBox}>
+                    <BookOpen size={40} color={colors.textSecondary} style={{ opacity: 0.4 }} />
+                    <Text style={[styles.emptyBmText, { color: colors.textSecondary }]}>
+                      No embedded Table of Contents found in this PDF document.
+                    </Text>
+                  </View>
+                ) : (
+                  flatOutline.map((item, idx) => (
                     <TouchableOpacity
-                      style={styles.bmMainTouchable}
+                      key={`${item.page}-${idx}`}
+                      style={[
+                        styles.tocRow,
+                        {
+                          paddingLeft: 12 + Math.min(item.level, 4) * 16,
+                          borderBottomColor: colors.border,
+                        },
+                      ]}
                       onPress={() => {
-                        onPageSelect(bm.page);
+                        onPageSelect(item.page);
                         setShowBookmarksDrawer(false);
                       }}
                       activeOpacity={0.7}
                     >
+                      <Text
+                        style={[
+                          styles.tocTitle,
+                          { color: colors.textPrimary, fontWeight: item.level === 0 ? '600' : '400' },
+                        ]}
+                        numberOfLines={2}
+                      >
+                        {item.title}
+                      </Text>
                       <View style={[styles.bmBadge, { backgroundColor: colors.primaryContainer }]}>
-                        <Text style={[styles.bmBadgeText, { color: colors.primary }]}>
-                          Page {bm.page}
-                        </Text>
-                      </View>
-
-                      <View style={styles.bmInfo}>
-                        <Text style={[styles.bmTitleText, { color: colors.textPrimary }]}>
-                          {bm.title || `Bookmark Page ${bm.page}`}
-                        </Text>
-                        <Text style={[styles.bmDateText, { color: colors.textSecondary }]}>
-                          Saved on {new Date(bm.createdAt).toLocaleDateString()}
-                        </Text>
-                        {Boolean(bm.note) && (
-                          <View style={[styles.bmNoteBox, { backgroundColor: colors.surfaceVariant, borderColor: colors.border }]}>
-                            <MessageSquare size={13} color={colors.primary} style={{ marginTop: 2, marginRight: 6 }} />
-                            <Text style={[styles.bmNoteText, { color: colors.textPrimary }]}>
-                              {bm.note}
-                            </Text>
-                          </View>
-                        )}
+                        <Text style={[styles.bmBadgeText, { color: colors.primary }]}>p. {item.page}</Text>
                       </View>
                     </TouchableOpacity>
+                  ))
+                )
+              )}
 
-                    <View style={styles.bmActionCol}>
-                      <TouchableOpacity
-                        style={[styles.bmActionBtn, { backgroundColor: colors.surfaceVariant }]}
-                        onPress={() => handleOpenCommentModal(bm)}
-                        activeOpacity={0.7}
-                        accessibilityLabel="Add or edit note"
-                      >
-                        {bm.note ? (
-                          <Edit3 size={15} color={colors.primary} />
-                        ) : (
-                          <MessageSquare size={15} color={colors.textSecondary} />
-                        )}
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={[styles.bmActionBtn, { backgroundColor: colors.surfaceVariant }]}
-                        onPress={() => handleDeleteBookmark(bm.id)}
-                        activeOpacity={0.7}
-                        accessibilityLabel="Delete bookmark"
-                      >
-                        <Trash2 size={15} color={colors.danger} />
-                      </TouchableOpacity>
-                    </View>
+              {activeDrawerTab === 'bookmarks' && (
+                book.bookmarks.length === 0 ? (
+                  <View style={styles.emptyBmBox}>
+                    <Bookmark size={40} color={colors.textSecondary} style={{ opacity: 0.4 }} />
+                    <Text style={[styles.emptyBmText, { color: colors.textSecondary }]}>
+                      No saved bookmarks for this book yet. Tap the bookmark icon in the top header to pin your favorite pages!
+                    </Text>
                   </View>
-                ))
+                ) : (
+                  book.bookmarks.map((bm) => (
+                    <View
+                      key={bm.id}
+                      style={[
+                        styles.bookmarkCard,
+                        { backgroundColor: colors.surface, borderColor: colors.border },
+                      ]}
+                    >
+                      <TouchableOpacity
+                        style={styles.bmMainTouchable}
+                        onPress={() => {
+                          onPageSelect(bm.page);
+                          setShowBookmarksDrawer(false);
+                        }}
+                        activeOpacity={0.7}
+                      >
+                        <View style={[styles.bmBadge, { backgroundColor: colors.primaryContainer }]}>
+                          <Text style={[styles.bmBadgeText, { color: colors.primary }]}>
+                            Page {bm.page}
+                          </Text>
+                        </View>
+
+                        <View style={styles.bmInfo}>
+                          <Text style={[styles.bmTitleText, { color: colors.textPrimary }]}>
+                            {bm.title || `Bookmark Page ${bm.page}`}
+                          </Text>
+                          <Text style={[styles.bmDateText, { color: colors.textSecondary }]}>
+                            Saved on {new Date(bm.createdAt).toLocaleDateString()}
+                          </Text>
+                          {Boolean(bm.note) && (
+                            <View style={[styles.bmNoteBox, { backgroundColor: colors.surfaceVariant, borderColor: colors.border }]}>
+                              <MessageSquare size={13} color={colors.primary} style={{ marginTop: 2, marginRight: 6 }} />
+                              <Text style={[styles.bmNoteText, { color: colors.textPrimary }]}>
+                                {bm.note}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                      </TouchableOpacity>
+
+                      <View style={styles.bmActionCol}>
+                        <TouchableOpacity
+                          style={[styles.bmActionBtn, { backgroundColor: colors.surfaceVariant }]}
+                          onPress={() => handleOpenCommentModal(bm)}
+                          activeOpacity={0.7}
+                          accessibilityLabel="Add or edit note"
+                        >
+                          {bm.note ? (
+                            <Edit3 size={15} color={colors.primary} />
+                          ) : (
+                            <MessageSquare size={15} color={colors.textSecondary} />
+                          )}
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[styles.bmActionBtn, { backgroundColor: colors.surfaceVariant }]}
+                          onPress={() => handleDeleteBookmark(bm.id)}
+                          activeOpacity={0.7}
+                          accessibilityLabel="Delete bookmark"
+                        >
+                          <Trash2 size={15} color={colors.danger} />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ))
+                )
+              )}
+
+              {activeDrawerTab === 'highlights' && (
+                highlightsList.length === 0 ? (
+                  <View style={styles.emptyBmBox}>
+                    <Highlighter size={40} color={colors.textSecondary} style={{ opacity: 0.4 }} />
+                    <Text style={[styles.emptyBmText, { color: colors.textSecondary }]}>
+                      No highlights yet. Long-press any text on a page to select and highlight it!
+                    </Text>
+                  </View>
+                ) : (
+                  highlightsList.map((hl) => {
+                    const swatchHex = HIGHLIGHT_SWATCHES.find((s) => s.color === hl.color)?.hex || '#FDD835';
+                    return (
+                      <View
+                        key={hl.id}
+                        style={[
+                          styles.bookmarkCard,
+                          { backgroundColor: colors.surface, borderColor: colors.border },
+                        ]}
+                      >
+                        <View style={[styles.hlColorBar, { backgroundColor: swatchHex }]} />
+                        <TouchableOpacity
+                          style={styles.bmMainTouchable}
+                          onPress={() => {
+                            onPageSelect(hl.page);
+                            setShowBookmarksDrawer(false);
+                          }}
+                          activeOpacity={0.7}
+                        >
+                          <View style={styles.bmInfo}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                              <View style={[styles.bmBadge, { backgroundColor: colors.primaryContainer }]}>
+                                <Text style={[styles.bmBadgeText, { color: colors.primary }]}>Page {hl.page}</Text>
+                              </View>
+                              <Text style={[styles.bmDateText, { color: colors.textSecondary }]}>
+                                {new Date(hl.createdAt).toLocaleDateString()}
+                              </Text>
+                            </View>
+                            <Text style={[styles.hlQuoteText, { color: colors.textPrimary }]} numberOfLines={3}>
+                              “{hl.text}”
+                            </Text>
+                            {Boolean(hl.note) && (
+                              <View style={[styles.bmNoteBox, { backgroundColor: colors.surfaceVariant, borderColor: colors.border }]}>
+                                <MessageSquare size={13} color={colors.primary} style={{ marginTop: 2, marginRight: 6 }} />
+                                <Text style={[styles.bmNoteText, { color: colors.textPrimary }]}>{hl.note}</Text>
+                              </View>
+                            )}
+                          </View>
+                        </TouchableOpacity>
+
+                        <View style={styles.bmActionCol}>
+                          <TouchableOpacity
+                            style={[styles.bmActionBtn, { backgroundColor: colors.surfaceVariant }]}
+                            onPress={() => {
+                              setEditingHighlight(hl);
+                              setEditHighlightNoteInput(hl.note || '');
+                              setEditHighlightColor(hl.color);
+                            }}
+                            activeOpacity={0.7}
+                            accessibilityLabel="Edit highlight note"
+                          >
+                            <Edit3 size={15} color={hl.note ? colors.primary : colors.textSecondary} />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.bmActionBtn, { backgroundColor: colors.surfaceVariant }]}
+                            onPress={() => deleteHighlight(book.id, hl.id)}
+                            activeOpacity={0.7}
+                            accessibilityLabel="Delete highlight"
+                          >
+                            <Trash2 size={15} color={colors.danger} />
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    );
+                  })
+                )
               )}
             </ScrollView>
           </View>
@@ -617,6 +979,30 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
                       thumbColor="#FFFFFF"
                     />
                   </View>
+
+                  <View style={styles.sidePaddingSection}>
+                    <NativeSlider
+                      label="Dimming (Brightness)"
+                      value={settings.brightnessDim ?? 0}
+                      min={0}
+                      max={70}
+                      step={1}
+                      unit="%"
+                      helpText="Reduces screen glare in dark environments (0% - 70%)."
+                      onChange={(brightnessDim) => onUpdateSettings({ brightnessDim })}
+                    />
+
+                    <NativeSlider
+                      label="Warmth (Blue-Light Filter)"
+                      value={settings.warmthFilter ?? 0}
+                      min={0}
+                      max={60}
+                      step={1}
+                      unit="%"
+                      helpText="Applies an amber night-reading tint without reloading (0% - 60%)."
+                      onChange={(warmthFilter) => onUpdateSettings({ warmthFilter })}
+                    />
+                  </View>
                 </View>
               )}
             </ScrollView>
@@ -627,6 +1013,148 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
             >
               <Text style={{ color: colors.onPrimary, fontWeight: '700', fontSize: 14 }}>Done</Text>
             </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* New Highlight + Note Modal */}
+      <Modal
+        visible={newHighlightNoteModal}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setNewHighlightNoteModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <BlurView intensity={45} tint="dark" style={StyleSheet.absoluteFill} />
+          <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={() => setNewHighlightNoteModal(false)} />
+          <View style={[styles.commentModalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={styles.commentModalHeader}>
+              <View style={styles.commentModalHeaderTitle}>
+                <Highlighter size={18} color={colors.primary} />
+                <Text style={[styles.modalTitle, { color: colors.textPrimary, marginLeft: 8 }]}>
+                  Add Highlight Note
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setNewHighlightNoteModal(false)}>
+                <X size={20} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={[styles.swatchesRow, { marginBottom: 12, marginTop: 4 }]}>
+              {HIGHLIGHT_SWATCHES.map((sw) => (
+                <TouchableOpacity
+                  key={sw.color}
+                  style={[
+                    styles.colorSwatchLarge,
+                    { backgroundColor: sw.hex },
+                    newHighlightColor === sw.color && { borderWidth: 2.5, borderColor: colors.textPrimary },
+                  ]}
+                  onPress={() => setNewHighlightColor(sw.color)}
+                />
+              ))}
+            </View>
+
+            <TextInput
+              style={[
+                styles.commentInput,
+                { color: colors.textPrimary, borderColor: colors.border, backgroundColor: colors.surface },
+              ]}
+              multiline
+              numberOfLines={4}
+              value={newHighlightNoteInput}
+              onChangeText={setNewHighlightNoteInput}
+              placeholder="Write a note for this highlight..."
+              placeholderTextColor={colors.textSecondary}
+              autoFocus
+              textAlignVertical="top"
+            />
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.modalBtn, { backgroundColor: colors.surfaceVariant }]}
+                onPress={() => setNewHighlightNoteModal(false)}
+              >
+                <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalBtn, { backgroundColor: colors.primary }]}
+                onPress={handleSaveNewHighlightWithNote}
+              >
+                <Text style={{ color: colors.onPrimary, fontWeight: '700' }}>Save Highlight</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Edit Existing Highlight Note Modal */}
+      <Modal
+        visible={Boolean(editingHighlight)}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setEditingHighlight(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <BlurView intensity={45} tint="dark" style={StyleSheet.absoluteFill} />
+          <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={() => setEditingHighlight(null)} />
+          <View style={[styles.commentModalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={styles.commentModalHeader}>
+              <View style={styles.commentModalHeaderTitle}>
+                <Highlighter size={18} color={colors.primary} />
+                <Text style={[styles.modalTitle, { color: colors.textPrimary, marginLeft: 8 }]}>
+                  Edit Highlight (Page {editingHighlight?.page})
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setEditingHighlight(null)}>
+                <X size={20} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={[styles.swatchesRow, { marginBottom: 12, marginTop: 4 }]}>
+              {HIGHLIGHT_SWATCHES.map((sw) => (
+                <TouchableOpacity
+                  key={sw.color}
+                  style={[
+                    styles.colorSwatchLarge,
+                    { backgroundColor: sw.hex },
+                    editHighlightColor === sw.color && { borderWidth: 2.5, borderColor: colors.textPrimary },
+                  ]}
+                  onPress={() => setEditHighlightColor(sw.color)}
+                />
+              ))}
+            </View>
+
+            <TextInput
+              style={[
+                styles.commentInput,
+                { color: colors.textPrimary, borderColor: colors.border, backgroundColor: colors.surface },
+              ]}
+              multiline
+              numberOfLines={4}
+              value={editHighlightNoteInput}
+              onChangeText={setEditHighlightNoteInput}
+              placeholder="Write a note or comment..."
+              placeholderTextColor={colors.textSecondary}
+              autoFocus
+              textAlignVertical="top"
+            />
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.modalBtn, { backgroundColor: colors.surfaceVariant }]}
+                onPress={() => setEditingHighlight(null)}
+              >
+                <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalBtn, { backgroundColor: colors.primary }]}
+                onPress={handleSaveEditedHighlight}
+              >
+                <Text style={{ color: colors.onPrimary, fontWeight: '700' }}>Save</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
@@ -955,5 +1483,116 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginTop: 14,
+  },
+  // Inline Search Bar
+  searchBarRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  searchInput: {
+    flex: 1,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    fontSize: 14,
+  },
+  searchCounter: {
+    fontSize: 12,
+    fontWeight: '600',
+    minWidth: 36,
+    textAlign: 'center',
+  },
+  // 3-Tab Drawer
+  drawerTabsRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  drawerTabBtn: {
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+    flexShrink: 1,
+  },
+  drawerTabText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  tocRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    paddingRight: 8,
+    borderBottomWidth: 0.5,
+    gap: 10,
+  },
+  tocTitle: {
+    flex: 1,
+    fontSize: 14,
+    lineHeight: 19,
+  },
+  hlColorBar: {
+    width: 4,
+    alignSelf: 'stretch',
+    borderRadius: 2,
+    marginRight: 10,
+  },
+  hlQuoteText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontStyle: 'italic',
+  },
+  // Floating Selection Bar
+  selectionBar: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 24,
+    borderWidth: 1,
+    elevation: 8,
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    gap: 10,
+  },
+  selectionActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 4,
+    paddingHorizontal: 4,
+  },
+  selectionActionText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  selectionDivider: {
+    width: 1,
+    height: 20,
+  },
+  swatchesRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  colorSwatch: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+  },
+  colorSwatchLarge: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+  },
+  selectionCloseBtn: {
+    padding: 4,
   },
 });

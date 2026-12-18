@@ -3,21 +3,30 @@ import {
   ActivityIndicator,
   Alert,
   AppState,
+  Modal,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { BlurView } from 'expo-blur';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { setStatusBarHidden } from 'expo-status-bar';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as DocumentPicker from 'expo-document-picker';
-import { AlertTriangle, ArrowLeft, RefreshCw } from 'lucide-react-native';
+import { AlertTriangle, ArrowLeft, Lock, RefreshCw } from 'lucide-react-native';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useLibrary } from '../../contexts/LibraryContext';
 import { useReaderSettings } from '../../contexts/ReaderContext';
-import { PdfViewerCanvas, PdfViewerCanvasRef } from '../../components/reader/PdfViewerCanvas';
+import {
+  PdfViewerCanvas,
+  PdfViewerCanvasRef,
+  SearchResultsPayload,
+  TextSelectionPayload,
+} from '../../components/reader/PdfViewerCanvas';
 import { ReaderOverlay } from '../../components/reader/ReaderOverlay';
+import { HighlightColor, TocItem } from '../../types';
 import { resolveBookUri, saveBookFilePermanently, saveCoverImage } from '../../utils/storage';
 
 export default function ReaderScreen() {
@@ -31,6 +40,7 @@ export default function ReaderScreen() {
     updateBookCover,
     updateBookUri,
     toggleBookmark,
+    addHighlight,
   } = useLibrary();
   const { settings, updateSettings } = useReaderSettings();
 
@@ -41,6 +51,20 @@ export default function ReaderScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isRelinking, setIsRelinking] = useState<boolean>(false);
   const [resolvedUri, setResolvedUri] = useState<string | null>(null);
+
+  // Power Features & Annotations State
+  const [outline, setOutline] = useState<TocItem[]>([]);
+  const [searchResults, setSearchResults] = useState<SearchResultsPayload>({
+    total: 0,
+    currentIndex: 0,
+    activePage: 0,
+  });
+  const [selectedTextPayload, setSelectedTextPayload] = useState<TextSelectionPayload | null>(null);
+  const [passwordPrompt, setPasswordPrompt] = useState<{ visible: boolean; incorrect: boolean }>({
+    visible: false,
+    incorrect: false,
+  });
+  const [passwordInput, setPasswordInput] = useState('');
 
   const canvasRef = useRef<PdfViewerCanvasRef>(null);
   const saveProgressTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -233,6 +257,37 @@ export default function ReaderScreen() {
 
   const totalPages = book.totalPages && book.totalPages > 1 ? book.totalPages : 1;
 
+  const handleAddHighlight = async (color: HighlightColor, note?: string) => {
+    if (!selectedTextPayload) return;
+    await addHighlight(book.id, {
+      page: selectedTextPayload.page,
+      text: selectedTextPayload.text,
+      color,
+      rects: selectedTextPayload.rects,
+      ...(note ? { note } : {}),
+    });
+    setSelectedTextPayload(null);
+    canvasRef.current?.clearSelection();
+  };
+
+  const handleClearSelection = () => {
+    setSelectedTextPayload(null);
+    canvasRef.current?.clearSelection();
+  };
+
+  const handlePasswordSubmit = () => {
+    if (!passwordInput) return;
+    setPasswordPrompt({ visible: false, incorrect: false });
+    canvasRef.current?.submitPassword(passwordInput);
+    setPasswordInput('');
+  };
+
+  const handlePasswordCancel = () => {
+    setPasswordPrompt({ visible: false, incorrect: false });
+    setPasswordInput('');
+    router.back();
+  };
+
   return (
     <View style={[styles.container, { backgroundColor: '#000000' }]}>
       {loading ? (
@@ -293,9 +348,16 @@ export default function ReaderScreen() {
           fileUri={resolvedUri || book.uri}
           settings={settings}
           currentPage={currentPage}
+          highlights={book.highlights || []}
           onPageChange={handlePageChange}
           onCoverGenerated={handleCoverGenerated}
           onToggleOverlay={() => setOverlayVisible((prev) => !prev)}
+          onOutlineReady={setOutline}
+          onSearchResults={setSearchResults}
+          onTextSelected={setSelectedTextPayload}
+          onPasswordRequired={(incorrect) => {
+            setPasswordPrompt({ visible: true, incorrect });
+          }}
         />
       )}
 
@@ -307,12 +369,78 @@ export default function ReaderScreen() {
           currentPage={currentPage}
           totalPages={totalPages}
           visible={overlayVisible}
+          outline={outline}
+          searchResults={searchResults}
+          selectedTextPayload={selectedTextPayload}
           onBack={() => router.back()}
           onPageSelect={handlePageSelect}
           onToggleBookmark={() => toggleBookmark(book.id, currentPage)}
           onUpdateSettings={updateSettings}
+          onSearch={(q) => canvasRef.current?.searchText(q)}
+          onNextSearchMatch={() => canvasRef.current?.nextSearchMatch()}
+          onPrevSearchMatch={() => canvasRef.current?.prevSearchMatch()}
+          onClearSearch={() => canvasRef.current?.clearSearch()}
+          onAddHighlight={handleAddHighlight}
+          onClearSelection={handleClearSelection}
         />
       )}
+
+      {/* Password-Protected PDF Modal */}
+      <Modal
+        visible={passwordPrompt.visible}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={handlePasswordCancel}
+      >
+        <View style={styles.pwOverlay}>
+          <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} />
+          <View style={[styles.pwCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={[styles.pwIconBg, { backgroundColor: colors.primaryContainer }]}>
+              <Lock size={26} color={colors.primary} />
+            </View>
+            <Text style={[styles.pwTitle, { color: colors.textPrimary }]}>Password Protected PDF</Text>
+            <Text style={[styles.pwSubtitle, { color: passwordPrompt.incorrect ? colors.danger : colors.textSecondary }]}>
+              {passwordPrompt.incorrect
+                ? 'Incorrect password. Please try again.'
+                : 'Enter the document password to unlock and view this PDF.'}
+            </Text>
+
+            <TextInput
+              style={[
+                styles.pwInput,
+                {
+                  color: colors.textPrimary,
+                  borderColor: passwordPrompt.incorrect ? colors.danger : colors.border,
+                  backgroundColor: colors.surface,
+                },
+              ]}
+              value={passwordInput}
+              onChangeText={setPasswordInput}
+              placeholder="Document password"
+              placeholderTextColor={colors.textSecondary}
+              secureTextEntry
+              autoFocus
+              onSubmitEditing={handlePasswordSubmit}
+            />
+
+            <View style={styles.pwActions}>
+              <TouchableOpacity
+                style={[styles.pwBtn, { backgroundColor: colors.surfaceVariant }]}
+                onPress={handlePasswordCancel}
+              >
+                <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.pwBtn, { backgroundColor: colors.primary }]}
+                onPress={handlePasswordSubmit}
+              >
+                <Text style={{ color: colors.onPrimary, fontWeight: '700' }}>Unlock</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -394,5 +522,61 @@ const styles = StyleSheet.create({
   backButtonText: {
     fontSize: 14,
     fontWeight: '600',
+  },
+  pwOverlay: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  pwCard: {
+    width: '100%',
+    maxWidth: 360,
+    borderRadius: 20,
+    padding: 22,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  pwIconBg: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  pwTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    marginBottom: 6,
+    textAlign: 'center',
+  },
+  pwSubtitle: {
+    fontSize: 13,
+    lineHeight: 18,
+    textAlign: 'center',
+    marginBottom: 16,
+  },
+  pwInput: {
+    width: '100%',
+    height: 46,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    fontSize: 15,
+    marginBottom: 18,
+  },
+  pwActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    width: '100%',
+    gap: 10,
+  },
+  pwBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 });

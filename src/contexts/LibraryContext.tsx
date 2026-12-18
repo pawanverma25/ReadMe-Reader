@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { Book, Bookmark, Category, StatusType } from '../types';
+import { Book, Bookmark, Category, Highlight, HighlightColor, StatusType } from '../types';
 import {
   autoMigrateCachedBooks,
   deleteBookFile,
@@ -36,6 +36,9 @@ interface LibraryContextType {
   toggleBookmark: (bookId: string, page: number, title?: string) => Promise<void>;
   updateBookmarkNote: (bookId: string, bookmarkId: string, note: string) => Promise<void>;
   deleteBookmark: (bookId: string, bookmarkId: string) => Promise<void>;
+  addHighlight: (bookId: string, highlight: Omit<Highlight, 'id' | 'createdAt'>) => Promise<void>;
+  updateHighlightNote: (bookId: string, highlightId: string, note: string, color?: HighlightColor) => Promise<void>;
+  deleteHighlight: (bookId: string, highlightId: string) => Promise<void>;
   updateBookStatus: (bookId: string, status: StatusType) => Promise<void>;
   updateBookCategories: (bookId: string, categoryIds: string[]) => Promise<void>;
   toggleFavorite: (bookId: string) => Promise<void>;
@@ -230,6 +233,62 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   };
 
+  const addHighlight = async (
+    bookId: string,
+    highlight: Omit<Highlight, 'id' | 'createdAt'>
+  ) => {
+    setBooks((prev) => {
+      const updated = prev.map((b) => {
+        if (b.id !== bookId) return b;
+        const newHighlight: Highlight = {
+          ...highlight,
+          id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          createdAt: new Date().toISOString(),
+        };
+        const existing = b.highlights || [];
+        const nextHighlights = [...existing, newHighlight].sort((a, c) => a.page - c.page);
+        return { ...b, highlights: nextHighlights };
+      });
+      saveStoredBooks(updated);
+      return updated;
+    });
+  };
+
+  const updateHighlightNote = async (
+    bookId: string,
+    highlightId: string,
+    note: string,
+    color?: HighlightColor
+  ) => {
+    setBooks((prev) => {
+      const updated = prev.map((b) => {
+        if (b.id !== bookId) return b;
+        const nextHighlights = (b.highlights || []).map((hl) =>
+          hl.id === highlightId
+            ? { ...hl, note, ...(color ? { color } : {}) }
+            : hl
+        );
+        return { ...b, highlights: nextHighlights };
+      });
+      saveStoredBooks(updated);
+      return updated;
+    });
+  };
+
+  const deleteHighlight = async (bookId: string, highlightId: string) => {
+    setBooks((prev) => {
+      const updated = prev.map((b) => {
+        if (b.id !== bookId) return b;
+        return {
+          ...b,
+          highlights: (b.highlights || []).filter((hl) => hl.id !== highlightId),
+        };
+      });
+      saveStoredBooks(updated);
+      return updated;
+    });
+  };
+
   const updateBookStatus = async (bookId: string, status: StatusType) => {
     setBooks((prev) => {
       const updated = prev.map((b) => (b.id === bookId ? { ...b, status } : b));
@@ -325,6 +384,9 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         toggleBookmark,
         updateBookmarkNote,
         deleteBookmark,
+        addHighlight,
+        updateHighlightNote,
+        deleteHighlight,
         updateBookStatus,
         updateBookCategories,
         toggleFavorite,
