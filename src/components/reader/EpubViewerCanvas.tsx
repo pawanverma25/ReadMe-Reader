@@ -15,7 +15,7 @@ interface EpubViewerCanvasProps {
   settings: ReaderSettings;
   currentPage: number;
   highlights?: Highlight[];
-  onPageChange: (page: number, totalPages: number) => void;
+  onPageChange: (page: number, totalPages: number, cfi?: string) => void;
   onCoverGenerated?: (coverUrl: string) => void;
   onToggleOverlay: () => void;
   onOutlineReady?: (outline: TocItem[]) => void;
@@ -137,6 +137,7 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
         (function() {
           window.__EPUB_FILE_URI__ = ${JSON.stringify(fileUri)};
           window.__EPUB_INITIAL_PAGE__ = ${currentPage};
+          window.__EPUB_INITIAL_CFI__ = ${JSON.stringify(book.lastCfi || '')};
           window.__EPUB_INITIAL_SETTINGS__ = ${JSON.stringify(settings)};
           window.__EPUB_INITIAL_HIGHLIGHTS__ = ${JSON.stringify(highlights)};
           window.__EPUB_NEEDS_COVER__ = ${JSON.stringify(!book.coverUrl || book.coverUrl.length <= 20)};
@@ -193,7 +194,7 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
         switch (data.type) {
           case 'PAGE_CHANGE':
             if (typeof data.page === 'number' && typeof data.totalPages === 'number') {
-              onPageChange(data.page, data.totalPages);
+              onPageChange(data.page, data.totalPages, typeof data.cfi === 'string' ? data.cfi : undefined);
             }
             break;
           case 'EPUB_LOADED':
@@ -327,6 +328,7 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
       var currentVirtualPage = 1;
       var totalVirtualPages = 1;
       var locationsReady = false;
+      var hasActiveSelection = false;
 
       var THEME_MAP = {
         oled: { bg: '#000000', fg: '#E4E4E7', link: '#8B5CF6' },
@@ -403,7 +405,12 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
         var hPad = Math.max(12, padPx);
 
         rendition.themes.default({
-          'html, body': {
+          'html': {
+            'background-color': t.bg + ' !important',
+            'margin': '0 !important',
+            'padding': '0 !important'
+          },
+          'body': {
             'background-color': t.bg + ' !important',
             'color': t.fg + ' !important',
             'font-family': fontFamily + ' !important',
@@ -411,9 +418,16 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
             'line-height': String(lineHeight) + ' !important',
             'padding-left': hPad + 'px !important',
             'padding-right': hPad + 'px !important',
+            'box-sizing': 'border-box !important',
             'margin': '0 !important'
           },
-          'p, div, span, li, blockquote, h1, h2, h3, h4, h5, h6': {
+          'p, li, blockquote': {
+            'color': t.fg + ' !important',
+            'font-family': fontFamily + ' !important',
+            'font-size': fontSize + 'px !important',
+            'line-height': String(lineHeight) + ' !important'
+          },
+          'div, span, h1, h2, h3, h4, h5, h6': {
             'color': t.fg + ' !important',
             'font-family': fontFamily + ' !important',
             'line-height': String(lineHeight) + ' !important'
@@ -475,8 +489,27 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
         try {
           var cleanHref = href.split('#')[0];
           var spineItem = book.spine.get(href) || book.spine.get(cleanHref);
+          if (!spineItem && book.spine && Array.isArray(book.spine.spineItems)) {
+            var targetTail = cleanHref.replace(/^(\.\.\/)+/, '');
+            for (var i = 0; i < book.spine.spineItems.length; i++) {
+              var candidate = book.spine.spineItems[i];
+              if (candidate && candidate.href && (candidate.href === cleanHref || candidate.href.endsWith('/' + targetTail) || targetTail.endsWith('/' + candidate.href))) {
+                spineItem = candidate;
+                break;
+              }
+            }
+          }
           if (spineItem && spineItem.cfiBase) {
             if (locationsReady) {
+              var locs = book.locations && book.locations._locations;
+              if (Array.isArray(locs)) {
+                var prefix = spineItem.cfiBase + '!';
+                for (var k = 0; k < locs.length; k++) {
+                  if (typeof locs[k] === 'string' && locs[k].indexOf(prefix) !== -1) {
+                    return Math.min(totalVirtualPages, k + 1);
+                  }
+                }
+              }
               var cfi = 'epubcfi(' + spineItem.cfiBase + '!/4/2/1:0)';
               var p = cfiToPage(cfi);
               if (p > 0) return p;
@@ -539,7 +572,8 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
           postMsg({
             type: 'PAGE_CHANGE',
             page: page,
-            totalPages: totalVirtualPages
+            totalPages: totalVirtualPages,
+            cfi: location.start.cfi || ''
           });
         });
 
@@ -548,6 +582,7 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
           book.getRange(cfiRange).then(function(range) {
             var text = range ? String(range.toString()).trim() : '';
             if (text.length > 0) {
+              hasActiveSelection = true;
               postMsg({
                 type: 'TEXT_SELECTED',
                 page: currentVirtualPage,
@@ -569,8 +604,26 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
             }
           } catch (_) {}
 
+          if (hasActiveSelection) {
+            hasActiveSelection = false;
+            postMsg({ type: 'TEXT_SELECTED', text: '' });
+            return;
+          }
+
           var w = window.innerWidth || 360;
-          var clientX = (e && typeof e.clientX === 'number') ? e.clientX : w / 2;
+          var clientX = w / 2;
+          if (e && typeof e.clientX === 'number') {
+            var frameEl =
+              e.target &&
+              e.target.ownerDocument &&
+              e.target.ownerDocument.defaultView &&
+              e.target.ownerDocument.defaultView.frameElement;
+            if (frameEl && typeof frameEl.getBoundingClientRect === 'function') {
+              clientX = frameEl.getBoundingClientRect().left + e.clientX;
+            } else {
+              clientX = e.clientX;
+            }
+          }
           var isPaged = !(currentSettings && currentSettings.readingMode === 'long_strip');
 
           if (isPaged && clientX < w * 0.22) {
@@ -662,6 +715,7 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
       };
 
       window.clearTextSelection = function() {
+        hasActiveSelection = false;
         try {
           var iframes = document.querySelectorAll('#viewer iframe');
           for (var i = 0; i < iframes.length; i++) {
@@ -686,6 +740,7 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
           } catch (_) {}
         }
         activeSearchCfis = [];
+        renderHighlights();
       }
 
       window.clearSearch = function() {
@@ -776,6 +831,7 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
         currentSettings = window.__EPUB_INITIAL_SETTINGS__ || {};
         currentHighlights = window.__EPUB_INITIAL_HIGHLIGHTS__ || [];
         var initialPage = Number(window.__EPUB_INITIAL_PAGE__ || 1);
+        var initialCfi = typeof window.__EPUB_INITIAL_CFI__ === 'string' ? window.__EPUB_INITIAL_CFI__ : '';
 
         try {
           var buffer = await loadArrayBuffer(window.__EPUB_FILE_URI__);
@@ -791,7 +847,7 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
             totalVirtualPages = Math.max(1, book.spine ? book.spine.length : 1);
           }
 
-          createRendition(initialPage);
+          createRendition(initialCfi || initialPage);
           postMsg({ type: 'EPUB_LOADED', totalPages: totalVirtualPages });
 
           book.loaded.navigation.then(function(nav) {

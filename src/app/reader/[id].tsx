@@ -140,13 +140,13 @@ export default function ReaderScreen() {
   }, []);
 
   // Debounced progress saver to prevent Android AsyncStorage disk lock contention during rapid scrolling
-  const debouncedSaveProgress = (page: number, tPages: number) => {
+  const debouncedSaveProgress = (page: number, tPages: number, cfi?: string) => {
     if (!book) return;
     if (saveProgressTimeoutRef.current) {
       clearTimeout(saveProgressTimeoutRef.current);
     }
     saveProgressTimeoutRef.current = setTimeout(() => {
-      updateBookProgress(book.id, page, tPages, settings.incognitoMode);
+      updateBookProgress(book.id, page, tPages, settings.incognitoMode, cfi);
     }, 500);
   };
 
@@ -166,7 +166,8 @@ export default function ReaderScreen() {
         const realUri = await resolveBookUri(book.uri);
         if (!realUri) {
           if (isMounted) {
-            setLoadError('PDF document was moved, cleared from cache during an update, or is no longer accessible.');
+            const label = book.format === 'epub' ? 'EPUB book' : 'PDF document';
+            setLoadError(`${label} was moved, cleared from cache during an update, or is no longer accessible.`);
           }
           return;
         }
@@ -183,7 +184,8 @@ export default function ReaderScreen() {
       } catch (err: any) {
         console.error('[ReaderScreen] Error verifying PDF file:', err);
         if (isMounted) {
-          setLoadError(`Unable to open PDF file (${err.message || 'File error'}).`);
+          const label = book.format === 'epub' ? 'EPUB' : 'PDF';
+          setLoadError(`Unable to open ${label} file (${err.message || 'File error'}).`);
         }
       } finally {
         if (isMounted) setLoading(false);
@@ -221,8 +223,8 @@ export default function ReaderScreen() {
       setResolvedUri(permanentUri);
       setLoadError(null);
     } catch (err: any) {
-      console.error('[ReaderScreen] Failed to relink PDF:', err);
-      Alert.alert('Relink Failed', 'Could not save the selected PDF file. Please try again.');
+      console.error('[ReaderScreen] Failed to relink file:', err);
+      Alert.alert('Relink Failed', 'Could not save the selected book file. Please try again.');
     } finally {
       setIsRelinking(false);
     }
@@ -234,9 +236,9 @@ export default function ReaderScreen() {
   }
 
   // Triggered when WebView scrolls or swipes (receiver only: no echo loop)
-  const handlePageChange = (page: number, totalPages: number) => {
+  const handlePageChange = (page: number, totalPages: number, cfi?: string) => {
     setCurrentPage(page);
-    debouncedSaveProgress(page, totalPages);
+    debouncedSaveProgress(page, totalPages, cfi);
   };
 
   // Triggered only by user actions in React Native HUD (Next/Prev button, jump dialog, bookmark)

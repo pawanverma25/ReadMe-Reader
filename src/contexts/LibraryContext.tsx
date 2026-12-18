@@ -28,7 +28,8 @@ interface LibraryContextType {
     bookId: string,
     page: number,
     totalPages?: number,
-    isIncognito?: boolean
+    isIncognito?: boolean,
+    lastCfi?: string
   ) => Promise<void>;
   recordReadingTime: (bookId: string, seconds: number, isIncognito?: boolean) => Promise<void>;
   updateBookCover: (bookId: string, coverUrl: string) => Promise<void>;
@@ -116,7 +117,8 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     bookId: string,
     page: number,
     totalPages?: number,
-    isIncognito?: boolean
+    isIncognito?: boolean,
+    lastCfi?: string
   ) => {
     setBooks((prev) => {
       const updated = prev.map((b) => {
@@ -130,6 +132,7 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ...b,
           currentPage: targetPage,
           totalPages: tPages,
+          ...(lastCfi ? { lastCfi } : {}),
           status,
           lastReadAt: isIncognito ? b.lastReadAt : new Date().toISOString(),
         };
