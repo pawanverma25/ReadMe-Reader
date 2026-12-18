@@ -28,6 +28,9 @@ export const INITIAL_SETTINGS: ReaderSettings = {
   inverted: false,
   brightnessDim: 0,
   warmthFilter: 0,
+  epubFontSize: 18,
+  epubLineHeight: 1.6,
+  epubFontFamily: 'serif',
 };
 
 // Clean default state without dummy books

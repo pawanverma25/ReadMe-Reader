@@ -1,5 +1,9 @@
 export type StatusType = 'unread' | 'reading' | 'completed';
 
+export type BookFormat = 'pdf' | 'epub';
+
+export type EpubFontFamily = 'serif' | 'sans-serif' | 'monospace';
+
 export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink';
 
 export interface HighlightRect {
@@ -15,6 +19,7 @@ export interface Highlight {
   text: string;
   color: HighlightColor;
   rects: HighlightRect[];
+  cfiRange?: string;
   note?: string;
   createdAt: string;
 }
@@ -38,6 +43,8 @@ export interface Book {
   id: string;
   title: string;
   author: string;
+  format?: BookFormat;
+  lastCfi?: string;
   coverUrl?: string;
   coverColor?: string;
   description?: string;
@@ -104,6 +111,9 @@ export interface ReaderSettings {
   brightnessDim?: number; // 0-70 (%)
   warmthFilter?: number; // 0-60 (%)
   tabletUiMode?: 'auto' | 'always' | 'landscape' | 'never';
+  epubFontSize?: number; // 14-28 (px)
+  epubLineHeight?: number; // 1.2-2.2
+  epubFontFamily?: EpubFontFamily;
 }
 
 export interface BackupData {

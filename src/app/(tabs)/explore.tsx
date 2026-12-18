@@ -46,21 +46,26 @@ export default function ExploreScreen() {
 
       // Launch native Storage Access Framework picker (0 permissions required)
       const res = await DocumentPicker.getDocumentAsync({
-        type: 'application/pdf',
+        type: ['application/pdf', 'application/epub+zip'],
         copyToCacheDirectory: true,
       });
 
       if (!res.canceled && res.assets && res.assets.length > 0) {
         const file = res.assets[0];
-        const fileName = file.name || 'Imported PDF Book';
-        const title = fileName.replace(/\.pdf$/i, '');
+        const fileName = file.name || 'Imported Book';
+        const isEpub =
+          fileName.toLowerCase().endsWith('.epub') ||
+          Boolean(file.mimeType && file.mimeType.toLowerCase().includes('epub'));
+        const format = isEpub ? 'epub' : 'pdf';
+        const title = fileName.replace(/\.(pdf|epub)$/i, '');
 
         // Copy from temporary picker cache to persistent internal app storage
         const permanentUri = await saveBookFilePermanently(file.uri, fileName);
 
         const newBook = await addBook({
           title,
-          author: 'Local PDF Document',
+          author: isEpub ? 'Local EPUB Book' : 'Local PDF Document',
+          format,
           uri: permanentUri,
           fileSize: file.size || 2500000,
           totalPages: 1,
@@ -70,7 +75,7 @@ export default function ExploreScreen() {
         });
 
         showAlert({
-          title: 'PDF Imported Successfully',
+          title: `${isEpub ? 'EPUB' : 'PDF'} Imported Successfully`,
           message: `"${title}" has been added to your local library!`,
           type: 'success',
           confirmText: 'Read Now',
@@ -86,10 +91,10 @@ export default function ExploreScreen() {
         });
       }
     } catch (error) {
-      console.error('PDF file pick error:', error);
+      console.error('Book file pick error:', error);
       showAlert({
         title: 'Import Error',
-        message: 'Could not import selected PDF file. Please select a valid .pdf file.',
+        message: 'Could not import selected file. Please select a valid .pdf or .epub file.',
         type: 'error',
         confirmText: 'OK',
         onConfirm: hideAlert,
@@ -105,9 +110,9 @@ export default function ExploreScreen() {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
-        <Text style={[styles.title, { color: colors.textPrimary }]}>Import PDF Books</Text>
+        <Text style={[styles.title, { color: colors.textPrimary }]}>Import Books</Text>
         <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-          Add local PDF eBooks & document files from device storage
+          Add local PDF &amp; EPUB eBooks from device storage
         </Text>
       </View>
 
@@ -128,10 +133,10 @@ export default function ExploreScreen() {
 
           <View style={styles.heroTextContainer}>
             <Text style={[styles.heroTitle, { color: colors.textPrimary }]}>
-              {importing ? 'Importing PDF...' : 'Select PDF File from Storage'}
+              {importing ? 'Importing Book...' : 'Select PDF or EPUB File'}
             </Text>
             <Text style={[styles.heroDesc, { color: colors.textSecondary }]}>
-              Tap to browse your device files and select any .pdf document.
+              Tap to browse your device files and select any .pdf or .epub document.
             </Text>
           </View>
 
@@ -165,7 +170,7 @@ export default function ExploreScreen() {
           <View style={styles.statsGrid}>
             <View style={styles.statItem}>
               <Text style={[styles.statNum, { color: colors.primary }]}>{books.length}</Text>
-              <Text style={[styles.statLbl, { color: colors.textSecondary }]}>PDF Books</Text>
+              <Text style={[styles.statLbl, { color: colors.textSecondary }]}>Books</Text>
             </View>
             <View style={styles.statItem}>
               <Text style={[styles.statNum, { color: colors.primary }]}>{categories.length}</Text>

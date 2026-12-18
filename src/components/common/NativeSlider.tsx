@@ -25,6 +25,19 @@ export const NativeSlider: React.FC<NativeSliderProps> = ({
   onChange,
 }) => {
   const { colors } = useTheme();
+  const [displayValue, setDisplayValue] = React.useState(value);
+  const [sliderPropValue, setSliderPropValue] = React.useState(value);
+  const lastEmittedRef = React.useRef(value);
+
+  // Only sync the native Slider's controlled value prop when `value` changes externally
+  // (e.g., reset or mode switch), never echoing our own onValueChange back into Compose.
+  React.useEffect(() => {
+    if (value !== lastEmittedRef.current) {
+      lastEmittedRef.current = value;
+      setDisplayValue(value);
+      setSliderPropValue(value);
+    }
+  }, [value]);
 
   return (
     <View style={styles.outerContainer}>
@@ -34,27 +47,34 @@ export const NativeSlider: React.FC<NativeSliderProps> = ({
           <Text style={[styles.labelTitle, { color: colors.textPrimary }]}>{label}</Text>
           <View style={[styles.valueBadge, { backgroundColor: colors.primaryContainer }]}>
             <Text style={[styles.valueBadgeText, { color: colors.primary }]}>
-              {value}
+              {displayValue}
               {unit}
             </Text>
           </View>
         </View>
       )}
 
-      {/* Native Material 3 Jetpack Compose Slider from @expo/ui */}
+      {/* Native Material 3 Jetpack Compose Slider from @expo/ui (continuous step=0 for uniform smooth look) */}
       <View style={styles.sliderWrapper}>
         <Slider
           style={styles.nativeSlider}
-          value={value}
+          value={sliderPropValue}
           minimumValue={min}
           maximumValue={max}
-          step={step}
+          step={0}
           minimumTrackTintColor={colors.primary}
           maximumTrackTintColor={colors.surfaceVariant}
           thumbTintColor={colors.primary}
           onValueChange={(val) => {
-            const rounded = Math.round(val);
-            onChange(rounded);
+            const rounded =
+              step > 0 && step < 1
+                ? Math.round(Math.round(val / step) * step * 100) / 100
+                : Math.round(val);
+            setDisplayValue(rounded);
+            if (rounded !== lastEmittedRef.current) {
+              lastEmittedRef.current = rounded;
+              onChange(rounded);
+            }
           }}
         />
       </View>

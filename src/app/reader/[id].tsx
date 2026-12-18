@@ -25,8 +25,9 @@ import {
   SearchResultsPayload,
   TextSelectionPayload,
 } from '../../components/reader/PdfViewerCanvas';
+import { EpubViewerCanvas } from '../../components/reader/EpubViewerCanvas';
 import { ReaderOverlay } from '../../components/reader/ReaderOverlay';
-import { HighlightColor, TocItem } from '../../types';
+import { Highlight, HighlightColor, TocItem } from '../../types';
 import { resolveBookUri, saveBookFilePermanently, saveCoverImage } from '../../utils/storage';
 
 export default function ReaderScreen() {
@@ -60,6 +61,7 @@ export default function ReaderScreen() {
     activePage: 0,
   });
   const [selectedTextPayload, setSelectedTextPayload] = useState<TextSelectionPayload | null>(null);
+  const [tappedHighlight, setTappedHighlight] = useState<Highlight | null>(null);
   const [passwordPrompt, setPasswordPrompt] = useState<{ visible: boolean; incorrect: boolean }>({
     visible: false,
     incorrect: false,
@@ -198,8 +200,9 @@ export default function ReaderScreen() {
     if (!book) return;
     try {
       setIsRelinking(true);
+      const isEpub = book.format === 'epub' || book.uri?.toLowerCase().endsWith('.epub');
       const result = await DocumentPicker.getDocumentAsync({
-        type: 'application/pdf',
+        type: isEpub ? 'application/epub+zip' : 'application/pdf',
         copyToCacheDirectory: true,
       });
 
@@ -211,7 +214,7 @@ export default function ReaderScreen() {
       const pickedAsset = result.assets[0];
       const permanentUri = await saveBookFilePermanently(
         pickedAsset.uri,
-        pickedAsset.name || book.title || 'document.pdf'
+        pickedAsset.name || book.title || (isEpub ? 'document.epub' : 'document.pdf')
       );
 
       await updateBookUri(book.id, permanentUri, pickedAsset.size);
@@ -264,6 +267,7 @@ export default function ReaderScreen() {
       text: selectedTextPayload.text,
       color,
       rects: selectedTextPayload.rects,
+      ...(selectedTextPayload.cfiRange ? { cfiRange: selectedTextPayload.cfiRange } : {}),
       ...(note ? { note } : {}),
     });
     setSelectedTextPayload(null);
@@ -288,13 +292,15 @@ export default function ReaderScreen() {
     router.back();
   };
 
+  const isEpub = book.format === 'epub' || book.uri?.toLowerCase().endsWith('.epub');
+
   return (
     <View style={[styles.container, { backgroundColor: '#000000' }]}>
       {loading ? (
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={colors.primary} />
           <Text style={[styles.loadingText, { color: colors.textPrimary }]}>
-            Loading PDF Document...
+            {isEpub ? 'Loading EPUB Book...' : 'Loading PDF Document...'}
           </Text>
         </View>
       ) : loadError ? (
@@ -304,13 +310,13 @@ export default function ReaderScreen() {
               <AlertTriangle size={36} color={colors.danger} />
             </View>
             <Text style={[styles.errorTitle, { color: colors.textPrimary }]}>
-              PDF File Not Found
+              {isEpub ? 'EPUB File Not Found' : 'PDF File Not Found'}
             </Text>
             <Text style={[styles.errorDescription, { color: colors.textSecondary }]}>
               {loadError}
             </Text>
             <Text style={[styles.errorSubtext, { color: colors.textSecondary }]}>
-              Select the PDF file again to relink it. Your reading progress, bookmarks, and notes will be preserved.
+              Select the {isEpub ? 'EPUB' : 'PDF'} file again to relink it. Your reading progress, bookmarks, and notes will be preserved.
             </Text>
 
             <TouchableOpacity
@@ -324,7 +330,9 @@ export default function ReaderScreen() {
               ) : (
                 <>
                   <RefreshCw size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-                  <Text style={styles.relinkButtonText}>Relink PDF File</Text>
+                  <Text style={styles.relinkButtonText}>
+                    {isEpub ? 'Relink EPUB File' : 'Relink PDF File'}
+                  </Text>
                 </>
               )}
             </TouchableOpacity>
@@ -341,6 +349,25 @@ export default function ReaderScreen() {
             </TouchableOpacity>
           </View>
         </View>
+      ) : isEpub ? (
+        <EpubViewerCanvas
+          ref={canvasRef}
+          book={book}
+          fileUri={resolvedUri || book.uri}
+          settings={settings}
+          currentPage={currentPage}
+          highlights={book.highlights || []}
+          onPageChange={handlePageChange}
+          onCoverGenerated={handleCoverGenerated}
+          onToggleOverlay={() => setOverlayVisible((prev) => !prev)}
+          onOutlineReady={setOutline}
+          onSearchResults={setSearchResults}
+          onTextSelected={setSelectedTextPayload}
+          onHighlightTapped={(hlId) => {
+            const found = (book.highlights || []).find((h) => h.id === hlId);
+            if (found) setTappedHighlight(found);
+          }}
+        />
       ) : (
         <PdfViewerCanvas
           ref={canvasRef}
@@ -358,6 +385,10 @@ export default function ReaderScreen() {
           onPasswordRequired={(incorrect) => {
             setPasswordPrompt({ visible: true, incorrect });
           }}
+          onHighlightTapped={(hlId) => {
+            const found = (book.highlights || []).find((h) => h.id === hlId);
+            if (found) setTappedHighlight(found);
+          }}
         />
       )}
 
@@ -372,6 +403,8 @@ export default function ReaderScreen() {
           outline={outline}
           searchResults={searchResults}
           selectedTextPayload={selectedTextPayload}
+          tappedHighlight={tappedHighlight}
+          onDismissTappedHighlight={() => setTappedHighlight(null)}
           onBack={() => router.back()}
           onPageSelect={handlePageSelect}
           onToggleBookmark={() => toggleBookmark(book.id, currentPage)}

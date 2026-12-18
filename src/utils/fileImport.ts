@@ -33,6 +33,7 @@ export function normalizeExternalPdfUri(rawUri: string): { realUri: string; isPd
 
   const isPdfCandidate =
     lower.includes('.pdf') ||
+    lower.includes('.epub') ||
     lower.includes('.provider') ||
     trimmed.startsWith('content://') ||
     trimmed.startsWith('file://') ||
@@ -105,22 +106,27 @@ export async function handleExternalPdfUri(
       return existing.id;
     }
 
-    // 2. Extract clean file name and title
+    // 2. Extract clean file name, format, and title
+    const isEpub =
+      rawUri.toLowerCase().includes('.epub') ||
+      realUri.toLowerCase().includes('.epub');
+    const ext = isEpub ? '.epub' : '.pdf';
+
     let fileName = '';
     try {
       const decoded = decodeURIComponent(decodeURIComponent(rawUri));
       const parts = decoded.split('/');
       const last = parts[parts.length - 1];
       if (last && !last.startsWith('document%3A') && !last.startsWith('document:') && !last.startsWith('msf%3A')) {
-        fileName = last.endsWith('.pdf') ? last : `${last}.pdf`;
+        fileName = /\.(pdf|epub)$/i.test(last) ? last : `${last}${ext}`;
       }
     } catch (_) {}
 
     if (!fileName) {
-      fileName = `Document_${Date.now().toString().slice(-4)}.pdf`;
+      fileName = `Document_${Date.now().toString().slice(-4)}${ext}`;
     }
 
-    let title = fileName.replace(/\.pdf$/i, '').replace(/[_+]/g, ' ').trim() || 'External Document';
+    let title = fileName.replace(/\.(pdf|epub)$/i, '').replace(/[_+]/g, ' ').trim() || 'External Document';
 
     // If a different book with the exact same title already exists, append a unique counter
     const titleCollision = currentBooks.filter(
@@ -135,7 +141,8 @@ export async function handleExternalPdfUri(
 
     const newBook = await options.addBook({
       title,
-      author: 'Local Document',
+      author: isEpub ? 'Local EPUB Book' : 'Local Document',
+      format: isEpub ? 'epub' : 'pdf',
       uri: permanentUri,
       originalUri: rawUri,
       fileSize: 2000000,

@@ -2,7 +2,7 @@
     "expo": {
         "name": "ReadMe",
         "slug": "readme",
-        "version": "1.3.0",
+        "version": "1.4.0",
         "orientation": "portrait",
         "icon": "./assets/images/icon.png",
         "scheme": "readme",
@@ -13,7 +13,7 @@
         },
         "android": {
             "package": "com.readme.pdfreader",
-            "versionCode": 3,
+            "versionCode": 4,
             "adaptiveIcon": {
                 "backgroundColor": "#0E0D14",
                 "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -25,7 +25,9 @@
                     "action": "VIEW",
                     "data": [
                         { "mimeType": "application/pdf", "scheme": "content" },
-                        { "mimeType": "application/pdf", "scheme": "file" }
+                        { "mimeType": "application/pdf", "scheme": "file" },
+                        { "mimeType": "application/epub+zip", "scheme": "content" },
+                        { "mimeType": "application/epub+zip", "scheme": "file" }
                     ],
                     "category": ["DEFAULT", "BROWSABLE"]
                 }

@@ -1,4 +1,4 @@
-import { Bookmark, CheckCircle2, FileText, Heart } from 'lucide-react-native';
+import { Bookmark, BookOpen, CheckCircle2, FileText, Heart } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
@@ -54,7 +54,11 @@ export const BookCard: React.FC<BookCardProps> = ({
                         />
                     ) : (
                         <View style={styles.fallbackCoverBox}>
-                            <FileText size={20} color="#FFFFFF" />
+                            {book.format === 'epub' ? (
+                                <BookOpen size={20} color="#FFFFFF" />
+                            ) : (
+                                <FileText size={20} color="#FFFFFF" />
+                            )}
                         </View>
                     )}
 
@@ -128,8 +132,12 @@ export const BookCard: React.FC<BookCardProps> = ({
                 ) : (
                     <View style={styles.bookCoverFallbackContainer}>
                         <View style={styles.bookCoverBadgeHeader}>
-                            <FileText size={isCompact ? 20 : 28} color="#FFFFFF" />
-                            <Text style={styles.pdfPillBadge}>PDF</Text>
+                            {book.format === 'epub' ? (
+                                <BookOpen size={isCompact ? 20 : 28} color="#FFFFFF" />
+                            ) : (
+                                <FileText size={isCompact ? 20 : 28} color="#FFFFFF" />
+                            )}
+                            <Text style={styles.pdfPillBadge}>{book.format === 'epub' ? 'EPUB' : 'PDF'}</Text>
                         </View>
                         <Text style={[styles.gridCoverTitleText, isCompact && { fontSize: 12 }]} numberOfLines={2}>
                             {book.title}

@@ -13,15 +13,24 @@ const ReaderContext = createContext<ReaderContextType | undefined>(undefined);
 
 export const ReaderProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [settings, setSettingsState] = useState<ReaderSettings>(INITIAL_SETTINGS);
+  const saveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     getStoredSettings().then((s) => setSettingsState(s));
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
   }, []);
 
   const updateSettings = async (newSettings: Partial<ReaderSettings>) => {
-    const updated = { ...settings, ...newSettings };
-    setSettingsState(updated);
-    await saveStoredSettings(updated);
+    setSettingsState((prev) => {
+      const updated = { ...prev, ...newSettings };
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => {
+        saveStoredSettings(updated);
+      }, 250);
+      return updated;
+    });
   };
 
   const resetSettings = async () => {

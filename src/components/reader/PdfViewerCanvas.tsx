@@ -21,6 +21,7 @@ export interface TextSelectionPayload {
   page: number;
   text: string;
   rects: HighlightRect[];
+  cfiRange?: string;
 }
 
 export interface SearchResultsPayload {
@@ -42,6 +43,7 @@ interface PdfViewerCanvasProps {
   onSearchResults?: (results: SearchResultsPayload) => void;
   onTextSelected?: (payload: TextSelectionPayload | null) => void;
   onPasswordRequired?: (incorrect: boolean) => void;
+  onHighlightTapped?: (highlightId: string) => void;
 }
 
 export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCanvasProps>(
@@ -59,6 +61,7 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       onSearchResults,
       onTextSelected,
       onPasswordRequired,
+      onHighlightTapped,
     },
     ref
   ) => {
@@ -375,7 +378,6 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       box-shadow: none;
       border-radius: 0;
       filter: var(--canvas-filter);
-      transition: filter 0.2s ease;
       pointer-events: none;
     }
 
@@ -466,6 +468,11 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       pointer-events: none;
     }
 
+    .pdf-highlight.has-note {
+      border-bottom: 2px solid rgba(255, 255, 255, 0.85);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+    }
+
     .page-container .textLayer span.search-match {
       background-color: rgba(255, 193, 7, 0.42) !important;
       border-radius: 2px;
@@ -487,7 +494,6 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       opacity: var(--dim-opacity);
       pointer-events: none;
       z-index: 900;
-      transition: opacity 0.08s linear;
     }
 
     #warmth-overlay {
@@ -496,12 +502,10 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       left: 0;
       right: 0;
       bottom: 0;
-      background-color: rgb(255, 147, 41);
-      mix-blend-mode: multiply;
+      background-color: rgb(255, 140, 26);
       opacity: var(--warmth-opacity);
       pointer-events: none;
       z-index: 901;
-      transition: opacity 0.08s linear;
     }
   </style>
 </head>
@@ -1030,9 +1034,15 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       }
     }
 
+    const activeRenderTasks = {};
+
     async function renderPageCanvas(pageNum, pageContainer, canvas, textLayer, wrapper) {
       if (!pdfDoc) return;
       try {
+        if (activeRenderTasks[pageNum]) {
+          try { activeRenderTasks[pageNum].cancel(); } catch (_) {}
+          activeRenderTasks[pageNum] = null;
+        }
         const page = await pdfDoc.getPage(pageNum);
         const unscaledViewport = page.getViewport({ scale: 1.0 });
 
@@ -1084,7 +1094,9 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
         textLayer.style.setProperty('--scale-factor', cssViewport.scale);
 
         const context = canvas.getContext('2d');
-        const renderPromise = page.render({ canvasContext: context, viewport: renderViewport }).promise;
+        const renderTask = page.render({ canvasContext: context, viewport: renderViewport });
+        activeRenderTasks[pageNum] = renderTask;
+        const renderPromise = renderTask.promise;
 
         let textPromise = null;
         try {
@@ -1123,7 +1135,11 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
         if (pageNum === 1 && !isCoverGenerated) {
           extractThumbnailFromCanvas(canvas);
         }
+        if (activeRenderTasks[pageNum] === renderTask) {
+          activeRenderTasks[pageNum] = null;
+        }
       } catch (e) {
+        if (e && e.name === 'RenderingCancelledException') return;
         console.error('[WebView HTML] Error rendering page ' + pageNum, e);
       }
     }
@@ -1292,6 +1308,18 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
             handleDoubleTapZoom(touchEndX, touchEndY);
             return;
           }
+          // Check if user tapped a highlight with a note/comment
+          if (typeof document.elementsFromPoint === 'function') {
+            const hitEls = document.elementsFromPoint(touchEndX, touchEndY);
+            const hlEl = hitEls.find((el) => el.classList && el.classList.contains('pdf-highlight'));
+            if (hlEl) {
+              const hlId = hlEl.getAttribute('data-highlight-id');
+              if (hlId && window.ReactNativeWebView) {
+                window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'HIGHLIGHT_TAPPED', highlightId: hlId }));
+                return;
+              }
+            }
+          }
           const screenWidth = window.innerWidth;
           if (touchStartX < screenWidth * 0.25) {
             if (readingMode !== 'long_strip') prevPage();
@@ -1403,6 +1431,8 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       }
     }
 
+    let paddingRerenderTimer = null;
+
     // Dynamic CSS Custom Variable updater without page reload
     function applyDynamicSettings(s) {
       console.log('[WebView HTML] applyDynamicSettings called with:', JSON.stringify(s));
@@ -1444,17 +1474,20 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       if (effectiveSidePadding !== currentSidePadding) {
         currentSidePadding = effectiveSidePadding;
         root.style.setProperty('--side-padding', currentSidePadding + '%');
-        renderedPages.forEach((p) => {
-          const wrapper = document.getElementById('page-wrapper-' + p);
-          if (wrapper) {
-            const container = wrapper.querySelector('.page-container');
-            const canvas = container ? container.querySelector('canvas') : null;
-            const textLayer = container ? container.querySelector('.textLayer') : null;
-            if (container && canvas && textLayer) {
-              renderPageCanvas(p, container, canvas, textLayer, wrapper);
+        if (paddingRerenderTimer) clearTimeout(paddingRerenderTimer);
+        paddingRerenderTimer = setTimeout(() => {
+          renderedPages.forEach((p) => {
+            const wrapper = document.getElementById('page-wrapper-' + p);
+            if (wrapper) {
+              const container = wrapper.querySelector('.page-container');
+              const canvas = container ? container.querySelector('canvas') : null;
+              const textLayer = container ? container.querySelector('.textLayer') : null;
+              if (container && canvas && textLayer) {
+                renderPageCanvas(p, container, canvas, textLayer, wrapper);
+              }
             }
-          }
-        });
+          });
+        }, 280);
       }
 
       const estH = getEstimatedPageHeight();
@@ -1510,7 +1543,8 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
         const bg = HIGHLIGHT_COLOR_MAP[hl.color] || HIGHLIGHT_COLOR_MAP.yellow;
         (hl.rects || []).forEach((r) => {
           const div = document.createElement('div');
-          div.className = 'pdf-highlight';
+          div.className = hl.note ? 'pdf-highlight has-note' : 'pdf-highlight';
+          div.setAttribute('data-highlight-id', hl.id);
           div.style.left = (r.x * 100) + '%';
           div.style.top = (r.y * 100) + '%';
           div.style.width = (r.width * 100) + '%';
@@ -1828,6 +1862,10 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       } else if (data.type === 'PASSWORD_REQUIRED') {
         if (onPasswordRequired) {
           onPasswordRequired(Boolean(data.incorrect));
+        }
+      } else if (data.type === 'HIGHLIGHT_TAPPED') {
+        if (onHighlightTapped && data.highlightId) {
+          onHighlightTapped(data.highlightId);
         }
       }
     } catch (e) {

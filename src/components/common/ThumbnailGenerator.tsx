@@ -28,6 +28,7 @@ export const ThumbnailGenerator: React.FC = () => {
 
     const bookNeedingCover = books.find(
       (b) =>
+        b.format !== 'epub' &&
         (!b.coverUrl || b.coverUrl.length <= 20) &&
         b.uri &&
         !attemptedIdsRef.current.has(b.id)

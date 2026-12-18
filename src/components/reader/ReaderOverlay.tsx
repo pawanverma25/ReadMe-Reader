@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Book,
   Bookmark as BookmarkType,
+  EpubFontFamily,
   Highlight,
   HighlightColor,
   ReaderSettings,
@@ -55,6 +56,8 @@ interface ReaderOverlayProps {
   outline?: TocItem[];
   searchResults?: SearchResultsPayload;
   selectedTextPayload?: TextSelectionPayload | null;
+  tappedHighlight?: Highlight | null;
+  onDismissTappedHighlight?: () => void;
   onBack: () => void;
   onPageSelect: (page: number) => void;
   onToggleBookmark: () => void;
@@ -97,6 +100,8 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
   outline = [],
   searchResults = { total: 0, currentIndex: 0, activePage: 0 },
   selectedTextPayload = null,
+  tappedHighlight = null,
+  onDismissTappedHighlight,
   onBack,
   onPageSelect,
   onToggleBookmark,
@@ -138,6 +143,15 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
       if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (tappedHighlight) {
+      setEditingHighlight(tappedHighlight);
+      setEditHighlightNoteInput(tappedHighlight.note || '');
+      setEditHighlightColor(tappedHighlight.color);
+      onDismissTappedHighlight?.();
+    }
+  }, [tappedHighlight]);
 
   if (!visible && !selectedTextPayload && !newHighlightNoteModal) return null;
 
@@ -934,6 +948,57 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
                     })}
                   </View>
 
+                  {(book.format === 'epub' || book.uri?.toLowerCase().endsWith('.epub')) && (
+                    <View style={{ marginTop: 8, marginBottom: 8 }}>
+                      <Text style={[styles.sheetSectionTitle, { color: colors.primary }]}>EPUB Typography</Text>
+                      <NativeSlider
+                        label="Font Size"
+                        value={settings.epubFontSize ?? 18}
+                        min={14}
+                        max={28}
+                        step={1}
+                        unit="px"
+                        onChange={(epubFontSize) => onUpdateSettings({ epubFontSize })}
+                      />
+                      <NativeSlider
+                        label="Line Height"
+                        value={settings.epubLineHeight ?? 1.6}
+                        min={1.2}
+                        max={2.2}
+                        step={0.1}
+                        unit="x"
+                        onChange={(epubLineHeight) => onUpdateSettings({ epubLineHeight })}
+                      />
+                      <Text style={[styles.sheetSectionTitle, { color: colors.textSecondary, fontSize: 12, marginTop: 4 }]}>
+                        Font Family
+                      </Text>
+                      <View style={styles.pillsRow}>
+                        {([
+                          { key: 'serif', label: 'Serif' },
+                          { key: 'sans-serif', label: 'Sans' },
+                          { key: 'monospace', label: 'Mono' },
+                        ] as { key: EpubFontFamily; label: string }[]).map((fam) => {
+                          const isActive = (settings.epubFontFamily ?? 'serif') === fam.key;
+                          return (
+                            <TouchableOpacity
+                              key={fam.key}
+                              style={[
+                                styles.optionPill,
+                                { backgroundColor: colors.surface, borderColor: colors.border },
+                                isActive && { backgroundColor: colors.primary, borderColor: colors.primary },
+                              ]}
+                              onPress={() => onUpdateSettings({ epubFontFamily: fam.key })}
+                            >
+                              <Text style={[styles.optionPillText, { color: isActive ? colors.onPrimary : colors.textPrimary }]}>
+                                {fam.label}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  )}
+
                   <View style={[styles.settingRowSheet, { borderBottomColor: colors.border }]}>
                     <Text style={[styles.settingTitleSheet, { color: colors.textPrimary }]}>Keep screen awake</Text>
                     <Switch
@@ -1104,13 +1169,21 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
               <View style={styles.commentModalHeaderTitle}>
                 <Highlighter size={18} color={colors.primary} />
                 <Text style={[styles.modalTitle, { color: colors.textPrimary, marginLeft: 8 }]}>
-                  Edit Highlight (Page {editingHighlight?.page})
+                  Highlight Note (Page {editingHighlight?.page})
                 </Text>
               </View>
               <TouchableOpacity onPress={() => setEditingHighlight(null)}>
                 <X size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
+
+            {Boolean(editingHighlight?.text) && (
+              <View style={[styles.bmNoteBox, { backgroundColor: colors.surfaceVariant, borderColor: colors.border, marginBottom: 12 }]}>
+                <Text style={[styles.hlQuoteText, { color: colors.textPrimary }]} numberOfLines={3}>
+                  “{editingHighlight?.text}”
+                </Text>
+              </View>
+            )}
 
             <View style={[styles.swatchesRow, { marginBottom: 12, marginTop: 4 }]}>
               {HIGHLIGHT_SWATCHES.map((sw) => (
@@ -1142,6 +1215,17 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
             />
 
             <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.modalBtn, { backgroundColor: colors.surfaceVariant }]}
+                onPress={async () => {
+                  if (editingHighlight) {
+                    await deleteHighlight(book.id, editingHighlight.id);
+                    setEditingHighlight(null);
+                  }
+                }}
+              >
+                <Text style={{ color: colors.danger, fontWeight: '600' }}>Delete</Text>
+              </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.modalBtn, { backgroundColor: colors.surfaceVariant }]}
                 onPress={() => setEditingHighlight(null)}

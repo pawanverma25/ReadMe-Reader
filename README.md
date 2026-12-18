@@ -1,48 +1,55 @@
-# ReadMe - Premium Android PDF Book Reader
+# ReadMe - Premium Android PDF & EPUB Reader
 
-**ReadMe** is a full-featured, offline-first Android PDF book reader built with **React Native**, **Expo SDK 57**, **TypeScript**, **Expo Router**, and **EAS**.
+**ReadMe** is a full-featured, 100% offline-first Android **PDF & EPUB** book reader built with **React Native**, **Expo SDK 57**, **TypeScript**, **Expo Router**, and **EAS**.
 
 ---
 
 ## 🌟 Key Features & Capabilities
 
 ### 📚 Library & Categorization
-- **Multi-Category Management**: Organize books into custom categories (*Currently Reading*, *Favorites*, *Tech & Code*, *Comics*, *Completed*). Full category manager to create, edit, reorder, or delete categories.
-- **Auto Cover Generation**: Automatically renders Page 1 of imported PDFs into high-quality PNG thumbnails for grid and list cards, with fallback PDF badges for unopened books.
-- **Grid & List Display**: Toggle between responsive grid cards and detailed list cards.
+- **PDF & EPUB Support**: Import `.pdf` and `.epub` files via the system Storage Access Framework or open them directly from Android file managers and external apps.
+- **Multi-Category Management**: Organize books into custom categories (*Currently Reading*, *Favorites*, *Tech & Code*, *Comics & Novels*, *Completed*). Full category manager to create, edit, reorder, or delete categories.
+- **Auto Cover Generation**: Automatically renders Page 1 of imported PDFs into JPEG thumbnails stored on disk (`covers/{bookId}.jpg`) and extracts embedded EPUB covers, with format-aware fallback badges (`PDF` / `EPUB`).
+- **Grid, Compact & List Display**: Toggle between responsive grid cards, compact 3-column grid, and detailed list cards.
 - **Smart Sorting & Filtering**: Sort library entries by title, last read timestamp, progress %, or total page count.
 
-### 📖 High-Performance Reader Engine
+### 📖 High-Performance Reader Engine (PDF.js & EPUB.js)
+- **100% Offline Bundled Engines**: Both `pdf.js` (v3.11.174) and `epub.js` + `jszip` (v0.3.93) are bundled locally in `assets/` and extracted to `FileSystem.documentDirectory` — zero network requests required.
 - **Reading Modes**:
-  - **Long Strip (Continuous Vertical)**: Smooth continuous webtoon-style scrolling.
-  - **Single Page Swipe**: Interactive animated slider supporting Horizontal LTR and Vertical page transitions.
-- **Real-Time Live Dynamic Settings**:
-  - Tapping options (Grayscale filter, Inverted Night Mode, Independent side padding 0% to 25% per reading mode, Background theme) updates the active document **instantly in real-time (< 1ms)** behind a translucent bottom sheet.
-- **Gestures & Controls**: Center-tap gesture overlay HUD, scrubbable page indicator pill, page jump modal, bookmarking drawer, and GPU-accelerated smooth double-tap zoom.
+  - **Long Strip (Continuous Vertical)**: Smooth continuous scrolling for PDFs and scrolled-doc rendering for EPUBs.
+  - **Single Page Swipe**: Interactive paginated reading supporting Horizontal LTR and Vertical transitions.
+- **EPUB Typography Controls**: Live font size (`14px–28px`), line height (`1.2x–2.2x`), and font family (`Serif`, `Sans`, `Mono`) adjustments for `.epub` books.
+- **Table of Contents, Search & Annotations**:
+  - **3-Tab Reader Drawer**: Browse hierarchical **Contents (TOC)**, **Bookmarks** (with custom notes), and **Highlights** (color-coded quotes with notes).
+  - **In-Document Search**: Search across PDF pages and EPUB spine sections with match highlighting and prev/next navigation.
+  - **Text Selection & Highlights**: Long-press/select text to highlight in Yellow, Green, Blue, or Pink, attach notes, or share excerpts.
+- **Password-Protected PDFs**: Built-in encrypted PDF unlock modal.
+- **Real-Time Live Dynamic Settings & Filters**:
+  - Reader themes (`OLED`, `Dark`, `Sepia`, `Light`), Grayscale, Inverted Night Mode, Independent side padding (0%–25% per reading mode), **Brightness Dimming** (0%–70%), and **Warmth / Blue-Light Filter** (0%–60%) update **instantly in real-time (< 1ms)** via V8 injection.
 
 ### 🔒 System Security & Privacy
 - **Native Android System Biometrics & Device PIN**: Integrates directly with Android system authentication (`expo-local-authentication`) for Fingerprint, Face Unlock, or Device PIN/Pattern protection on launch and background resume.
 - **Secure Screen (`FLAG_SECURE`)**: Prevent screenshots and obscure app content in Android Recent Apps task switcher using `expo-screen-capture`.
 
 ### 🛠️ Diagnostics & Crash Logging
-- **Local Crash Log Recorder**: Automatically writes uncaught JS exceptions, promise rejections, and PDF parsing errors with timestamps to `readme_crash_logs.txt`.
+- **Local Crash Log Recorder**: Automatically writes uncaught JS exceptions, promise rejections, and reader errors with timestamps to `readme_crash_logs.txt`.
 - **Log Exporter**: Inspect raw crash logs in an embedded terminal or share log files via Android native share menu (`expo-sharing`).
 
 ### 💾 Data & Backup Management
-- **JSON Backup Export & Import**: Export library metadata, bookmarks, categories, reading progress, and settings to a single `.json` backup file and restore it on any device.
-- **100% Real Analytics**: No hardcoded mock data. Dynamic calculation of actual PDF file sizes and reading statistics.
+- **JSON Backup Export & Import**: Export library metadata, bookmarks, highlights, categories, reading progress, and settings to a single `.json` backup file and restore it on any device.
+- **100% Real Analytics**: No hardcoded mock data. Dynamic calculation of actual file sizes and reading statistics.
 
 ---
 
 ## ⚡ Innovative Engineering & Optimizations
 
-### 1. Direct V8 Memory Injection (`injectedJavaScriptBeforeContentLoaded`)
-- **Problem**: Android Native WebView silently drops IPC `postMessage()` string payloads exceeding ~1 MB, causing large PDF files to freeze on loading.
-- **Solution**: Base64 PDF buffers are injected directly into V8 global window memory (`window.__PDF_BASE64_DATA__`) before DOM load, bypassing the 1 MB IPC message limit completely.
+### 1. Zero-Heap Native File Streaming (`file:///` + `ArrayBuffer`)
+- **Problem**: Reading entire 50MB+ PDFs into Base64 strings on the React Native bridge causes `OutOfMemoryError` on Android JVM heaps, and `postMessage()` silently drops large payloads.
+- **Solution**: ReadMe passes the persistent `file:///` URI directly to the WebView (`baseUrl: 'file:///'`), streaming the document via native Chromium `XMLHttpRequest` (`responseType = 'arraybuffer'`) with **0 MB** Java JVM heap allocation, paired with `IntersectionObserver` page virtualization.
 
 ### 2. Direct V8 `injectJavaScript()` Execution
-- **Problem**: Android IPC message event listeners inside WebViews are asynchronous and unreliable when modal overlays are active.
-- **Solution**: Settings modifications and page jumps execute directly inside V8 via `webViewRef.current.injectJavaScript('window.applyDynamicSettings(...)')` for **0ms execution latency** without page reloads.
+- **Problem**: Asynchronous WebView IPC listeners lag behind user slider drags and modal interactions.
+- **Solution**: Settings modifications, typography updates, and page jumps execute directly inside V8 via `webViewRef.current.injectJavaScript('window.applyDynamicSettings(...)')` for **0ms execution latency** without page reloads.
 
 ### 3. Gesture Pill Safe Area Compliance
 - **Problem**: Bottom navigation bars in edge-to-edge apps often overlap Android system gesture pills.
@@ -55,7 +62,7 @@
 - **Framework**: Expo SDK 57 (React Native 0.86, React 19)
 - **Routing**: Expo Router (File-based navigation)
 - **Language**: TypeScript (100% Type-Safe)
-- **PDF Engine**: PDF.js rendered inside optimized WebViews
+- **Reader Engines**: Bundled offline `PDF.js` & `EPUB.js` (`JSZip`) inside optimized WebViews
 - **Icons**: Lucide React Native
 - **Storage**: `@react-native-async-storage/async-storage` & `expo-file-system`
 - **Security**: `expo-local-authentication` & `expo-screen-capture`
@@ -64,7 +71,7 @@
 ---
 
 ## 👩‍💻 Developer Collaboration & Architecture
-For comprehensive architectural patterns, V8 memory injection rules, and engineering guidelines, check out the [Developer Skills & Collaboration Guide](file:///C:/Users/pawan/Documents/antigravity/intelligent-darwin/SKILLS.md).
+For comprehensive architectural patterns, Zero-Heap streaming rules, and engineering guidelines, check out the [Developer Skills & Collaboration Guide](file:///C:/Users/pawan/Documents/antigravity/intelligent-darwin/SKILLS.md).
 
 ---
 

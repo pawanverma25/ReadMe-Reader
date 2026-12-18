@@ -6,56 +6,64 @@ This document outlines the core architectural patterns, engineering conventions,
 
 ## 🏛️ Project Architecture Overview
 
-ReadMe is an offline-first, privacy-focused PDF & Comic Book Reader for Android built with **Expo SDK 57**, **React Native 0.86**, **React 19**, and **Expo Router**.
+ReadMe is an offline-first, privacy-focused **PDF & EPUB** Book Reader for Android built with **Expo SDK 57**, **React Native 0.86**, **React 19**, and **Expo Router**.
 
 ### 📂 Directory Structure
 
 ```
 ├── src/
-│   ├── app/                      # Expo Router file-based navigation
-│   │   ├── (tabs)/               # Bottom tab screens (library, explore, settings)
-│   │   ├── reader/               # Active PDF reading screens
-│   │   │   ├── [id].tsx          # Reader entrypoint
-│   │   │   └── webtoon.tsx       # Continuous vertical long-strip reader
-│   │   ├── settings/             # Settings sub-routes (appearance, security, advanced, etc.)
-│   │   ├── modal/                # Modal dialogs (category editor, jump to page)
-│   │   └── _layout.tsx           # Root provider stack (Security, Theme, Library)
-│   ├── components/               # Modular UI components
-│   │   ├── reader/               # Reader controls, HUD overlay, dynamic settings sheet
-│   │   ├── library/              # Book cards, category chips, view toggles
-│   │   └── ui/                   # Reusable buttons, switches, bottom sheets
-│   ├── contexts/                 # Global React contexts
-│   │   ├── LibraryContext.tsx    # Books, categories, reading progress state
-│   │   ├── ThemeContext.tsx      # Palette tokens (AMOLED, Catppuccin, Nord, etc.)
-│   │   └── SecurityContext.tsx   # Biometric app lock & FLAG_SECURE management
-│   └── utils/                    # Utility modules
-│       ├── logger.ts             # File-based crash diagnostics recorder
-│       ├── pdfStorage.ts         # SAF & sandboxed document storage helpers
-│       └── backup.ts             # JSON backup import/export
+│   ├── app/                              # Expo Router file-based navigation
+│   │   ├── (tabs)/                       # Bottom tab screens (library, explore, settings)
+│   │   ├── reader/[id].tsx               # Unified PDF & EPUB reader entrypoint
+│   │   ├── settings/                     # Settings sub-routes (appearance, security, backup, logs, etc.)
+│   │   └── _layout.tsx                   # Root provider stack (Security, Theme, Library, Reader)
+│   ├── components/                       # Modular UI components
+│   │   ├── common/                       # NativeSlider, ThumbnailGenerator, ThemedAlert, LockScreen, ErrorBoundary
+│   │   ├── library/                      # BookCard, CategoryTabs, LibraryHeader, modals
+│   │   └── reader/                       # PdfViewerCanvas, EpubViewerCanvas, ReaderOverlay
+│   ├── contexts/                         # Global React contexts
+│   │   ├── LibraryContext.tsx            # Books, categories, bookmarks, highlights, reading progress
+│   │   ├── ReaderContext.tsx             # Reader settings & typography persistence
+│   │   ├── ThemeContext.tsx              # Palette tokens (OLED, Catppuccin, Nord, Dracula, etc.)
+│   │   └── SecurityContext.tsx           # Biometric app lock & FLAG_SECURE management
+│   ├── types/index.ts                    # Shared TypeScript interfaces (Book, Highlight, ReaderSettings, TocItem)
+│   └── utils/                            # Utility modules
+│       ├── storage.ts                    # AsyncStorage, permanent book/cover storage, JSON backup
+│       ├── fileImport.ts                 # Android external intent URI normalization & ingestion
+│       ├── pdfjsAssets.ts                # Offline PDF.js asset extractor to documentDirectory/pdfjs/
+│       ├── epubjsAssets.ts               # Offline EPUB.js + JSZip asset extractor to documentDirectory/epubjs/
+│       ├── crashLogger.ts                # File-based crash diagnostics recorder
+│       └── sampleData.ts                 # Default categories & initial reader settings
 ├── assets/
-│   └── images/                   # App icons, adaptive layers, Play Store assets
-├── docs/                         # GitHub Pages privacy policy & web documentation
-├── app.json                      # Expo application manifest
-└── eas.json                      # Cloud build & release profiles
+│   ├── epubjs/                           # Bundled jszip.min.js.asset & epub.min.js.asset
+│   ├── pdfjs/                            # Bundled pdf.min.js.asset, pdf.worker.min.js.asset, pdf_viewer.min.css
+│   └── images/                           # App icons, adaptive layers, Play Store assets
+├── plugins/                              # Custom Expo config plugins (withRemovePermissions.js)
+├── app.json                              # Expo application manifest & Android intent filters
+└── eas.json                              # Cloud build & release profiles
 ```
 
 ---
 
 ## ⚡ Core Engineering Conventions
 
-### 1. Zero-Heap Native File Loading & Page Virtualization (50MB+ PDF Architecture)
-- **The Issue**: Loading entire PDF files into React Native/Java memory as Base64 strings via `FileSystem.readAsStringAsync` causes immediate `java.lang.OutOfMemoryError` on Android for files > 40-50 MB (exceeding Android JVM's 256 MB heap growth limit). Rendering all canvases simultaneously on 500+ page books crashes the WebView GPU.
+### 1. Zero-Heap Native File Loading & Page Virtualization (50MB+ PDF & EPUB Architecture)
+- **The Issue**: Loading entire documents into React Native/Java memory as Base64 strings via `FileSystem.readAsStringAsync` causes immediate `java.lang.OutOfMemoryError` on Android for files > 40-50 MB (exceeding Android JVM's 256 MB heap growth limit). Rendering all canvases simultaneously on 500+ page books crashes the WebView GPU.
 - **The Rule**:
-  - Pass the local `file:///` URI directly to the WebView (`baseUrl: 'file:///'`). The WebView loads the file directly through native Chromium C++ `XMLHttpRequest` into an `ArrayBuffer`, keeping Java JVM heap allocation at **0 MB**.
-  - **Virtualized Page Rendering**: In continuous scroll (`long_strip`), only render page canvases near the viewport via `IntersectionObserver` and free distant canvases. In `single_page`, render only a 3-page sliding window (`currentPage ± 1`).
+  - Pass the local `file:///` URI directly to the WebView (`baseUrl: 'file:///'`). Both `PdfViewerCanvas` and `EpubViewerCanvas` load the file directly through native Chromium C++ `XMLHttpRequest` into an `ArrayBuffer`, keeping Java JVM heap allocation at **0 MB**.
+  - **Virtualized Page Rendering**: In continuous scroll (`long_strip`), only render PDF page canvases near the viewport via `IntersectionObserver` and free distant canvases. In `single_page`, render only a 3-page sliding window (`currentPage ± 1`).
+  - **Active Render Task Cancellation**: Track per-page PDF.js `RenderTask` instances in `activeRenderTasks` and cancel in-flight tasks before re-rendering or evicting canvases to prevent `canvas` corruption and race conditions.
   - **Bidirectional Echo Lock**: Never bounce `jumpToPage()` back to the WebView when a page change was initiated by the WebView's own user scroll/swipe gesture.
-  - **Gesture Lock**: Use an `isTransitioning` lock with `transitionend` and touch detection to prevent early gestures from interrupting or restarting page animations.
 
 ### 2. Zero-Latency Dynamic Settings Injection
-- **The Rule**: When the user adjusts reader settings (theme, invert colors, side margins, zoom), inject code directly via `webViewRef.current.injectJavaScript('window.applyDynamicSettings(...)')`.
+- **The Rule**: When the user adjusts reader settings (theme, invert colors, side margins, brightness/warmth filters, EPUB typography), inject code directly via `webViewRef.current.injectJavaScript('window.applyDynamicSettings(...)')`.
 - This ensures **< 1ms response latency** without remounting or reloading the WebView.
 
-### 3. Android Gesture Pill Safe Area Compliance
+### 3. `NativeSlider` Controlled-Prop Rule
+- **The Issue**: Echoing `onValueChange` back into the Jetpack Compose `@expo/ui/community/slider` `value` prop on every frame causes thumb jitter and feedback loops.
+- **The Rule**: `NativeSlider` maintains `sliderPropValue` separately and only syncs it when `value` changes externally (`value !== lastEmittedRef.current`). Use `step` (< 1 for fractional values like `epubLineHeight`) to control rounding precision.
+
+### 4. Android Gesture Pill Safe Area Compliance
 - Edge-to-edge screens must calculate bottom padding dynamically using `useSafeAreaInsets()`:
   ```typescript
   const insets = useSafeAreaInsets();
@@ -63,27 +71,27 @@ ReadMe is an offline-first, privacy-focused PDF & Comic Book Reader for Android 
   ```
 - Never use fixed bottom pixel offsets for navigation toolbars.
 
-### 4. Native Hardware Security
+### 5. Native Hardware Security
 - **App Lock**: Use `expo-local-authentication` (`LocalAuthentication.authenticateAsync`). Never build custom PIN screens or store plain-text passwords.
 - **Secure Screen**: Use `expo-screen-capture` (`preventScreenCaptureAsync`) to enforce Android `FLAG_SECURE`.
 
-### 5. Mode-Specific Dynamic Reader Padding
+### 6. Mode-Specific Dynamic Reader Padding
 - **The Rule**: Each reading mode maintains independent side margin configuration (`sidePaddingLongStrip`, `sidePaddingPagedLtr`, `sidePaddingPagedVertical`).
-- Settings injection translates padding per active mode to `--side-padding` inside WebView, preserving strict 100vw x 100vh bounds for single-page containment.
+- Settings injection translates padding per active mode inside the WebView, preserving strict bounds for single-page containment.
 
-### 6. Resilient Library Persistence & Multi-File Ingestion
+### 7. Resilient Library Persistence & Multi-File Ingestion
 - **The Rule**: Never rely on in-memory state closures when adding or migrating books.
 - `LibraryContext.addBook` must always read current books directly from disk (`await getStoredBooks()`) before prepending and persisting.
 - All mutations must use functional state updates (`setBooks(prev => ...)`).
 - File import deduplicates by persistent file URI, not generic fallback titles.
 
-### 7. Local Crash Diagnostics & Error Boundary
+### 8. Local Crash Diagnostics & Error Boundary
 - Hook unhandled exceptions via `ErrorUtils.setGlobalHandler` and wrap the root component tree in `<ErrorBoundary>`.
 - Use a sequential write queue (`writeQueue`) to append errors to `readme_crash_logs.txt` without race conditions or file corruptions.
 
-### 8. Offline-First Data Storage
-- Store metadata (books, categories, bookmarks, timestamps) in `@react-native-async-storage/async-storage`.
-- Store document files exclusively in `FileSystem.documentDirectory`.
+### 9. Offline-First Data Storage
+- Store metadata (books, categories, bookmarks, highlights, timestamps) in `@react-native-async-storage/async-storage`.
+- Store document files (`books/`), cover thumbnails (`covers/`), and extracted WebView engines (`pdfjs/`, `epubjs/`) exclusively in `FileSystem.documentDirectory`.
 - No network requests or telemetry SDKs allowed.
 
 ---
