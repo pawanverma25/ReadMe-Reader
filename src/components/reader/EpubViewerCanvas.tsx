@@ -22,6 +22,7 @@ interface EpubViewerCanvasProps {
   onSearchResults?: (results: SearchResultsPayload) => void;
   onTextSelected?: (payload: TextSelectionPayload | null) => void;
   onHighlightTapped?: (highlightId: string) => void;
+  onLoadError?: (message: string) => void;
 }
 
 export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerCanvasProps>(
@@ -39,6 +40,7 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
       onSearchResults,
       onTextSelected,
       onHighlightTapped,
+      onLoadError,
     },
     ref
   ) => {
@@ -51,6 +53,7 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
         .then(setAssetUris)
         .catch((err) => {
           console.error('[EpubViewerCanvas] Failed to load offline EPUB.js assets:', err);
+          onLoadError?.(err?.message || 'Failed to load offline EPUB.js assets.');
         });
     }, []);
 
@@ -241,8 +244,12 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
               onHighlightTapped(data.id);
             }
             break;
+          case 'CONSOLE_LOG':
+            console.log('[EpubViewerCanvas WebView]', data.level || 'log', data.message);
+            break;
           case 'ERROR':
             console.error('[EpubViewerCanvas WebView Error]', data.message);
+            onLoadError?.(data.message || 'Failed to open EPUB file.');
             break;
         }
       } catch (e) {
@@ -329,6 +336,12 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
       var totalVirtualPages = 1;
       var locationsReady = false;
       var hasActiveSelection = false;
+      var firstPageRendered = false;
+      var loadWatchdog = null;
+      var cachedToc = null;
+      var locationsStarted = false;
+      var userNavigated = false;
+      var pendingInitialPage = 1;
 
       var THEME_MAP = {
         oled: { bg: '#000000', fg: '#E4E4E7', link: '#8B5CF6' },
@@ -348,6 +361,42 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
         if (window.ReactNativeWebView) {
           window.ReactNativeWebView.postMessage(JSON.stringify(obj));
         }
+      }
+
+      function clearLoadWatchdog() {
+        if (loadWatchdog) {
+          clearTimeout(loadWatchdog);
+          loadWatchdog = null;
+        }
+      }
+
+      function hideLoadingStatus() {
+        var statusEl = document.getElementById('loading-status');
+        if (statusEl) statusEl.style.display = 'none';
+      }
+
+      window.onerror = function(message, source, lineno, colno, error) {
+        var msg = String(message || (error && error.message) || 'Unknown WebView error');
+        if (!firstPageRendered) {
+          clearLoadWatchdog();
+          postMsg({ type: 'ERROR', message: msg });
+        } else {
+          postMsg({ type: 'CONSOLE_LOG', level: 'error', message: msg + ' (' + lineno + ':' + colno + ')' });
+        }
+      };
+
+      if (typeof console !== 'undefined' && typeof console.error === 'function') {
+        var origConsoleError = console.error;
+        console.error = function() {
+          try {
+            var parts = [];
+            for (var i = 0; i < arguments.length; i++) {
+              parts.push(String(arguments[i]));
+            }
+            postMsg({ type: 'CONSOLE_LOG', level: 'error', message: parts.join(' ') });
+          } catch (_) {}
+          return origConsoleError.apply(console, arguments);
+        };
       }
 
       function getSidePaddingPct(s) {
@@ -562,6 +611,9 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
 
         rendition.on('relocated', function(location) {
           if (!location || !location.start) return;
+          if (pendingInitialPage > 1 && !locationsReady && !userNavigated) {
+            return;
+          }
           var page = 1;
           if (locationsReady && location.start.cfi) {
             page = cfiToPage(location.start.cfi);
@@ -627,12 +679,14 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
           var isPaged = !(currentSettings && currentSettings.readingMode === 'long_strip');
 
           if (isPaged && clientX < w * 0.22) {
+            userNavigated = true;
             if (currentSettings && currentSettings.invertTapZones) {
               rendition.next();
             } else {
               rendition.prev();
             }
           } else if (isPaged && clientX > w * 0.78) {
+            userNavigated = true;
             if (currentSettings && currentSettings.invertTapZones) {
               rendition.prev();
             } else {
@@ -643,6 +697,12 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
           }
         });
 
+        rendition.on('rendered', function() {
+          firstPageRendered = true;
+          clearLoadWatchdog();
+          hideLoadingStatus();
+        });
+
         var displayTarget = undefined;
         if (typeof targetCfiOrPage === 'string' && targetCfiOrPage.length > 0) {
           displayTarget = targetCfiOrPage;
@@ -651,10 +711,26 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
         }
 
         rendition.display(displayTarget).then(function() {
-          var statusEl = document.getElementById('loading-status');
-          if (statusEl) statusEl.style.display = 'none';
+          firstPageRendered = true;
+          clearLoadWatchdog();
+          hideLoadingStatus();
           renderHighlights();
+          startBackgroundLocations();
         }).catch(function(err) {
+          if (displayTarget !== undefined) {
+            return rendition.display().then(function() {
+              firstPageRendered = true;
+              clearLoadWatchdog();
+              hideLoadingStatus();
+              renderHighlights();
+              startBackgroundLocations();
+            });
+          }
+          throw err;
+        }).catch(function(err) {
+          clearLoadWatchdog();
+          var statusEl = document.getElementById('loading-status');
+          if (statusEl) statusEl.textContent = 'Failed to display EPUB.';
           postMsg({ type: 'ERROR', message: String(err && err.message ? err.message : err) });
         });
       }
@@ -692,6 +768,7 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
 
       window.jumpToPage = function(page) {
         if (!book || !rendition) return;
+        userNavigated = true;
         var target = Math.max(1, Math.min(totalVirtualPages, Number(page) || 1));
         if (locationsReady) {
           var cfi = book.locations.cfiFromLocation(target - 1);
@@ -707,10 +784,12 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
       };
 
       window.nextPage = function() {
+        userNavigated = true;
         if (rendition) rendition.next();
       };
 
       window.prevPage = function() {
+        userNavigated = true;
         if (rendition) rendition.prev();
       };
 
@@ -823,6 +902,40 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
         }
       };
 
+      function startBackgroundLocations() {
+        if (locationsStarted || !book) return;
+        locationsStarted = true;
+        book.locations.generate(1024).then(function() {
+          locationsReady = true;
+          var locCount = book.locations.length();
+          totalVirtualPages = Math.max(1, locCount || (book.spine ? book.spine.length : 1));
+          if (cachedToc) {
+            postMsg({ type: 'OUTLINE_READY', outline: mapNavItems(cachedToc, 0) });
+          }
+          if (pendingInitialPage > 1 && !userNavigated && rendition) {
+            var targetPage = Math.min(totalVirtualPages, pendingInitialPage);
+            pendingInitialPage = 1;
+            var targetCfi = book.locations.cfiFromLocation(Math.max(0, targetPage - 1));
+            if (targetCfi) {
+              rendition.display(targetCfi).catch(function() {});
+              return;
+            }
+          }
+          var currentLoc = rendition && typeof rendition.currentLocation === 'function' ? rendition.currentLocation() : null;
+          var currentCfi = (currentLoc && currentLoc.start && currentLoc.start.cfi) ? currentLoc.start.cfi : '';
+          var updatedPage = currentCfi ? cfiToPage(currentCfi) : currentVirtualPage;
+          currentVirtualPage = updatedPage;
+          postMsg({
+            type: 'PAGE_CHANGE',
+            page: updatedPage,
+            totalPages: totalVirtualPages,
+            cfi: currentCfi
+          });
+        }).catch(function() {
+          pendingInitialPage = 1;
+        });
+      }
+
       window.checkAndLoadEPUB = async function() {
         if (isLoadingStarted) return;
         if (!window.__EPUB_FILE_URI__) return;
@@ -832,27 +945,37 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
         currentHighlights = window.__EPUB_INITIAL_HIGHLIGHTS__ || [];
         var initialPage = Number(window.__EPUB_INITIAL_PAGE__ || 1);
         var initialCfi = typeof window.__EPUB_INITIAL_CFI__ === 'string' ? window.__EPUB_INITIAL_CFI__ : '';
+        pendingInitialPage = (!initialCfi && initialPage > 1) ? initialPage : 1;
+
+        clearLoadWatchdog();
+        loadWatchdog = setTimeout(function() {
+          if (!firstPageRendered) {
+            var statusEl = document.getElementById('loading-status');
+            if (statusEl) statusEl.textContent = 'EPUB took too long to open.';
+            postMsg({ type: 'ERROR', message: 'Timed out while opening EPUB file (15s).' });
+          }
+        }, 15000);
 
         try {
+          if (typeof window.JSZip !== 'function') {
+            throw new Error('JSZip library failed to load.');
+          }
+          if (typeof window.ePub !== 'function') {
+            throw new Error('ePub.js library failed to load.');
+          }
+
           var buffer = await loadArrayBuffer(window.__EPUB_FILE_URI__);
           book = window.ePub(buffer);
           await book.ready;
 
-          try {
-            await book.locations.generate(1024);
-            locationsReady = true;
-            var locCount = book.locations.length();
-            totalVirtualPages = Math.max(1, locCount || (book.spine ? book.spine.length : 1));
-          } catch (_) {
-            totalVirtualPages = Math.max(1, book.spine ? book.spine.length : 1);
-          }
-
+          totalVirtualPages = Math.max(1, book.spine ? book.spine.length : 1);
           createRendition(initialCfi || initialPage);
           postMsg({ type: 'EPUB_LOADED', totalPages: totalVirtualPages });
 
           book.loaded.navigation.then(function(nav) {
             if (nav && Array.isArray(nav.toc)) {
-              postMsg({ type: 'OUTLINE_READY', outline: mapNavItems(nav.toc, 0) });
+              cachedToc = nav.toc;
+              postMsg({ type: 'OUTLINE_READY', outline: mapNavItems(cachedToc, 0) });
             }
           }).catch(function() {});
 
@@ -874,6 +997,7 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
             }).catch(function() {});
           }
         } catch (err) {
+          clearLoadWatchdog();
           var statusEl = document.getElementById('loading-status');
           if (statusEl) statusEl.textContent = 'Failed to open EPUB.';
           postMsg({ type: 'ERROR', message: String(err && err.message ? err.message : err) });
@@ -900,8 +1024,11 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
           ref={webViewRef}
           originWhitelist={['*']}
           source={{ html: htmlContent, baseUrl: 'file:///' }}
-          injectedJavaScript={injectedJS}
+          injectedJavaScriptBeforeContentLoaded={injectedJS}
           onMessage={handleMessage}
+          onLoadEnd={() => {
+            webViewRef.current?.injectJavaScript(injectedJS);
+          }}
           style={styles.webview}
           allowFileAccess={true}
           allowFileAccessFromFileURLs={true}

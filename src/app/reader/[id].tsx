@@ -369,6 +369,7 @@ export default function ReaderScreen() {
             const found = (book.highlights || []).find((h) => h.id === hlId);
             if (found) setTappedHighlight(found);
           }}
+          onLoadError={(msg) => setLoadError(msg)}
         />
       ) : (
         <PdfViewerCanvas
