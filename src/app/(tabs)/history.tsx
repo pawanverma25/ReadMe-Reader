@@ -1,5 +1,7 @@
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'expo-router';
-import { Clock, Play } from 'lucide-react-native';
+import { Image } from 'expo-image';
+import { BookOpen, Clock, FileText, Play } from 'lucide-react-native';
 import {
     FlatList,
     StyleSheet,
@@ -10,6 +12,35 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLibrary } from '../../contexts/LibraryContext';
 import { useTheme } from '../../contexts/ThemeContext';
+import { Book } from '../../types';
+
+function HistoryCoverThumb({ item, fallbackColor }: { item: Book; fallbackColor: string }) {
+    const [imgError, setImgError] = useState(false);
+
+    useEffect(() => {
+        setImgError(false);
+    }, [item.coverUrl]);
+
+    const hasCover = Boolean(item.coverUrl && item.coverUrl.length > 20 && !imgError);
+
+    return (
+        <View style={[styles.coverThumb, { backgroundColor: item.coverColor || fallbackColor }]}>
+            {hasCover ? (
+                <Image
+                    source={{ uri: item.coverUrl }}
+                    style={styles.coverImage}
+                    contentFit="cover"
+                    transition={200}
+                    onError={() => setImgError(true)}
+                />
+            ) : item.format === 'epub' ? (
+                <BookOpen size={20} color="#FFFFFF" />
+            ) : (
+                <FileText size={20} color="#FFFFFF" />
+            )}
+        </View>
+    );
+}
 
 export default function HistoryScreen() {
     const { colors } = useTheme();
@@ -75,50 +106,55 @@ export default function HistoryScreen() {
                                     { backgroundColor: colors.card, borderColor: colors.border },
                                 ]}
                             >
-                                <View style={[styles.coverThumb, { backgroundColor: coverBg }]}>
-                                    <Text style={styles.coverText}>{item.title.substring(0, 2).toUpperCase()}</Text>
-                                </View>
+                                <TouchableOpacity
+                                    style={styles.cardBodyTouchable}
+                                    onPress={() => router.push(`/book/${item.id}`)}
+                                    activeOpacity={0.75}
+                                >
+                                    <HistoryCoverThumb item={item} fallbackColor={coverBg} />
 
-                                <View style={styles.details}>
-                                    <View style={styles.topInfoRow}>
-                                        <Text style={[styles.bookTitle, { color: colors.textPrimary }]} numberOfLines={1}>
-                                            {item.title}
-                                        </Text>
-                                        <Text style={[styles.timeAgo, { color: colors.primary }]}>
-                                            {formatRelativeTime(item.lastReadAt)}
-                                        </Text>
-                                    </View>
-
-                                    <Text style={[styles.author, { color: colors.textSecondary }]} numberOfLines={1}>
-                                        {item.author}
-                                    </Text>
-
-                                    <View style={styles.progressSection}>
-                                        <View style={[styles.track, { backgroundColor: colors.surfaceVariant }]}>
-                                            <View
-                                                style={[
-                                                    styles.fill,
-                                                    { width: `${progress}%`, backgroundColor: colors.primary },
-                                                ]}
-                                            />
-                                        </View>
-                                        <View style={styles.statsRow}>
-                                            <Text style={[styles.statText, { color: colors.textSecondary }]}>
-                                                Page {item.currentPage} of {item.totalPages} ({progress}%)
+                                    <View style={styles.details}>
+                                        <View style={styles.topInfoRow}>
+                                            <Text style={[styles.bookTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+                                                {item.title}
                                             </Text>
-                                            {item.readingTimeMinutes > 0 && (
+                                            <Text style={[styles.timeAgo, { color: colors.primary }]}>
+                                                {formatRelativeTime(item.lastReadAt)}
+                                            </Text>
+                                        </View>
+
+                                        <Text style={[styles.author, { color: colors.textSecondary }]} numberOfLines={1}>
+                                            {item.author}
+                                        </Text>
+
+                                        <View style={styles.progressSection}>
+                                            <View style={[styles.track, { backgroundColor: colors.surfaceVariant }]}>
+                                                <View
+                                                    style={[
+                                                        styles.fill,
+                                                        { width: `${progress}%`, backgroundColor: colors.primary },
+                                                    ]}
+                                                />
+                                            </View>
+                                            <View style={styles.statsRow}>
                                                 <Text style={[styles.statText, { color: colors.textSecondary }]}>
-                                                    ⏱ {item.readingTimeMinutes} mins read
+                                                    Page {item.currentPage} of {item.totalPages} ({progress}%)
                                                 </Text>
-                                            )}
+                                                {item.readingTimeMinutes > 0 && (
+                                                    <Text style={[styles.statText, { color: colors.textSecondary }]}>
+                                                        ⏱ {item.readingTimeMinutes} mins read
+                                                    </Text>
+                                                )}
+                                            </View>
                                         </View>
                                     </View>
-                                </View>
+                                </TouchableOpacity>
 
                                 <TouchableOpacity
                                     style={[styles.resumeBtn, { backgroundColor: colors.primaryContainer }]}
                                     onPress={() => router.push(`/reader/${item.id}`)}
                                     activeOpacity={0.7}
+                                    accessibilityLabel={`Resume ${item.title}`}
                                 >
                                     <Play size={18} color={colors.primary} />
                                 </TouchableOpacity>
@@ -159,17 +195,22 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         marginBottom: 12,
     },
+    cardBodyTouchable: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
     coverThumb: {
         width: 46,
-        height: 62,
+        height: 66,
         borderRadius: 8,
+        overflow: 'hidden',
         justifyContent: 'center',
         alignItems: 'center',
     },
-    coverText: {
-        color: '#FFFFFF',
-        fontSize: 16,
-        fontWeight: '700',
+    coverImage: {
+        width: '100%',
+        height: '100%',
     },
     details: {
         flex: 1,

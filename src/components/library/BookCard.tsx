@@ -90,9 +90,16 @@ export const BookCard: React.FC<BookCardProps> = ({
                                 ]}
                             />
                         </View>
-                        <Text style={[styles.progressText, { color: colors.textSecondary }]}>
-                            Page {book.currentPage} of {book.totalPages || 1} ({progressPercent}%)
-                        </Text>
+                        <View style={styles.listProgressFooter}>
+                            <Text style={[styles.progressText, { color: colors.textSecondary }]}>
+                                Page {book.currentPage} of {book.totalPages || 1} ({progressPercent}%)
+                            </Text>
+                            <View style={[styles.formatPill, { backgroundColor: colors.surfaceVariant }]}>
+                                <Text style={[styles.formatPillText, { color: colors.textSecondary }]}>
+                                    {book.format === 'epub' ? 'EPUB' : 'PDF'}
+                                </Text>
+                            </View>
+                        </View>
                     </View>
                 </View>
 
@@ -120,7 +127,7 @@ export const BookCard: React.FC<BookCardProps> = ({
             onLongPress={onLongPress}
             activeOpacity={0.8}
         >
-            <View style={[styles.gridCover, isCompact && styles.gridCoverCompact, { backgroundColor: coverBg }]}>
+            <View style={[styles.gridCover, { backgroundColor: coverBg }]}>
                 {hasCoverImage ? (
                     <Image
                         source={{ uri: book.coverUrl }}
@@ -176,14 +183,16 @@ export const BookCard: React.FC<BookCardProps> = ({
                     </View>
                 </View>
 
-                {/* Bottom Progress Bar */}
-                <View style={styles.coverProgressTrack}>
-                    <View
-                        style={[
-                            styles.coverProgressFill,
-                            { width: `${progressPercent}%`, backgroundColor: colors.primary },
-                        ]}
-                    />
+                {/* Bottom Progress Bar with subtle dark scrim */}
+                <View style={styles.coverBottomScrim}>
+                    <View style={styles.coverProgressTrack}>
+                        <View
+                            style={[
+                                styles.coverProgressFill,
+                                { width: `${progressPercent}%`, backgroundColor: colors.primary },
+                            ]}
+                        />
+                    </View>
                 </View>
             </View>
 
@@ -191,11 +200,20 @@ export const BookCard: React.FC<BookCardProps> = ({
                 <Text style={[styles.gridTitle, { color: colors.textPrimary }]} numberOfLines={2}>
                     {book.title}
                 </Text>
-                {!isCompact && (
-                    <Text style={[styles.gridAuthor, { color: colors.textSecondary }]} numberOfLines={1}>
-                        {book.author}
-                    </Text>
-                )}
+                <View style={styles.gridMetaRow}>
+                    {!isCompact ? (
+                        <Text style={[styles.gridAuthor, { color: colors.textSecondary }]} numberOfLines={1}>
+                            {book.author}
+                        </Text>
+                    ) : (
+                        <View style={{ flex: 1 }} />
+                    )}
+                    <View style={[styles.formatPill, { backgroundColor: colors.surfaceVariant }]}>
+                        <Text style={[styles.formatPillText, { color: colors.textSecondary }]}>
+                            {book.format === 'epub' ? 'EPUB' : 'PDF'}
+                        </Text>
+                    </View>
+                </View>
             </View>
         </TouchableOpacity>
     );
@@ -203,7 +221,7 @@ export const BookCard: React.FC<BookCardProps> = ({
 
 const styles = StyleSheet.create({
     gridCard: {
-        borderRadius: 12,
+        borderRadius: 14,
         overflow: 'hidden',
         borderWidth: 1,
         marginBottom: 14,
@@ -218,14 +236,12 @@ const styles = StyleSheet.create({
         marginBottom: 10,
     },
     gridCover: {
-        height: 170,
+        width: '100%',
+        aspectRatio: 2 / 3,
         justifyContent: 'center',
         alignItems: 'center',
         position: 'relative',
         overflow: 'hidden',
-    },
-    gridCoverCompact: {
-        height: 125,
     },
     coverImage: {
         position: 'absolute',
@@ -297,28 +313,60 @@ const styles = StyleSheet.create({
         padding: 3,
         borderRadius: 6,
     },
-    coverProgressTrack: {
+    coverBottomScrim: {
         position: 'absolute',
         bottom: 0,
         left: 0,
         right: 0,
+        height: 20,
+        backgroundColor: 'rgba(0,0,0,0.42)',
+        justifyContent: 'flex-end',
+    },
+    coverProgressTrack: {
+        width: '100%',
         height: 4,
-        backgroundColor: 'rgba(0,0,0,0.3)',
+        backgroundColor: 'rgba(255,255,255,0.22)',
     },
     coverProgressFill: {
         height: '100%',
     },
     gridInfo: {
-        padding: 8,
+        paddingHorizontal: 10,
+        paddingVertical: 9,
     },
     gridTitle: {
         fontSize: 13,
         fontWeight: '600',
-        lineHeight: 17,
+        lineHeight: 18,
+        letterSpacing: -0.1,
+    },
+    gridMetaRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginTop: 4,
+        gap: 6,
     },
     gridAuthor: {
         fontSize: 11,
-        marginTop: 2,
+        lineHeight: 15,
+        flex: 1,
+    },
+    formatPill: {
+        paddingHorizontal: 5,
+        paddingVertical: 1.5,
+        borderRadius: 4,
+    },
+    formatPillText: {
+        fontSize: 9,
+        fontWeight: '700',
+        letterSpacing: 0.4,
+    },
+    listProgressFooter: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginTop: 4,
     },
     // List View Styles
     listCard: {
@@ -357,6 +405,7 @@ const styles = StyleSheet.create({
     title: {
         fontSize: 15,
         fontWeight: '600',
+        flexShrink: 1,
     },
     author: {
         fontSize: 12,
@@ -375,7 +424,6 @@ const styles = StyleSheet.create({
     },
     progressText: {
         fontSize: 10,
-        marginTop: 4,
     },
     bookmarkBadge: {
         padding: 6,

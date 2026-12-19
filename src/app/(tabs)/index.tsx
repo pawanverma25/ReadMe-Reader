@@ -15,14 +15,17 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { SortOption, useLibrary } from '../../contexts/LibraryContext';
 import { CategoryTabs } from '../../components/library/CategoryTabs';
 import { BookCard } from '../../components/library/BookCard';
+import { Image } from 'expo-image';
 import {
   ArrowUpDown,
+  BookOpen,
+  FileText,
   Grid,
   LayoutGrid,
   List,
+  Play,
   Plus,
   Search,
-  Settings2,
   X,
   BookPlus,
 } from 'lucide-react-native';
@@ -62,6 +65,23 @@ export default function LibraryScreen() {
 
   const [isSearching, setIsSearching] = useState(false);
   const [showSortModal, setShowSortModal] = useState(false);
+  const [heroImgError, setHeroImgError] = useState(false);
+
+  // Most recently read active/started book for the Continue Reading hero card
+  const continueBook = React.useMemo(() => {
+    if (activeCategoryId !== 'cat-all' || searchQuery.trim().length > 0) return null;
+    const active = books.filter(
+      (b) => b.status === 'reading' || (b.currentPage > 1 && b.status !== 'completed')
+    );
+    if (active.length === 0) return null;
+    return [...active].sort(
+      (a, b) => (new Date(b.lastReadAt).getTime() || 0) - (new Date(a.lastReadAt).getTime() || 0)
+    )[0];
+  }, [books, activeCategoryId, searchQuery]);
+
+  React.useEffect(() => {
+    setHeroImgError(false);
+  }, [continueBook?.coverUrl]);
 
   // Filter books by active category and search query
   const filteredBooks = books.filter((b) => {
@@ -211,6 +231,83 @@ export default function LibraryScreen() {
           numColumns={viewMode === 'list' ? 1 : viewMode === 'compact' ? 3 : 2}
           key={viewMode} // Force re-render when switching grid columns
           contentContainerStyle={styles.listPadding}
+          ListHeaderComponent={
+            continueBook ? (() => {
+              const hasTotalPages = Boolean(continueBook.totalPages && continueBook.totalPages > 0);
+              const total = continueBook.totalPages || 0;
+              const page = continueBook.currentPage || 1;
+              const pct = hasTotalPages ? Math.min(100, Math.round((page / total) * 100)) : 0;
+              const hasHeroCover = Boolean(
+                continueBook.coverUrl && continueBook.coverUrl.length > 20 && !heroImgError
+              );
+              return (
+                <TouchableOpacity
+                  style={[
+                    styles.heroCard,
+                    { backgroundColor: colors.card, borderColor: colors.border },
+                  ]}
+                  onPress={() => router.push(`/reader/${continueBook.id}`)}
+                  onLongPress={() => router.push(`/book/${continueBook.id}`)}
+                  activeOpacity={0.85}
+                >
+                  <View
+                    style={[
+                      styles.heroCover,
+                      { backgroundColor: continueBook.coverColor || colors.primary },
+                    ]}
+                  >
+                    {hasHeroCover ? (
+                      <Image
+                        source={{ uri: continueBook.coverUrl }}
+                        style={styles.heroCoverImage}
+                        contentFit="cover"
+                        transition={200}
+                        onError={() => setHeroImgError(true)}
+                      />
+                    ) : continueBook.format === 'epub' ? (
+                      <BookOpen size={22} color="#FFFFFF" />
+                    ) : (
+                      <FileText size={22} color="#FFFFFF" />
+                    )}
+                  </View>
+
+                  <View style={styles.heroInfo}>
+                    <Text style={[styles.heroEyebrow, { color: colors.primary }]}>
+                      CONTINUE READING
+                    </Text>
+                    <Text
+                      style={[styles.heroTitle, { color: colors.textPrimary }]}
+                      numberOfLines={1}
+                    >
+                      {continueBook.title}
+                    </Text>
+                    <View style={[styles.heroTrack, { backgroundColor: colors.surfaceVariant }]}>
+                      <View
+                        style={[
+                          styles.heroFill,
+                          { width: `${pct}%`, backgroundColor: colors.primary },
+                        ]}
+                      />
+                    </View>
+                    <Text style={[styles.heroMeta, { color: colors.textSecondary }]}>
+                      {hasTotalPages ? `Page ${page} of ${total} (${pct}%)` : `Page ${page}`}
+                    </Text>
+                  </View>
+
+                  <TouchableOpacity
+                    style={[styles.heroResumeBtn, { backgroundColor: colors.primary }]}
+                    onPress={() => router.push(`/reader/${continueBook.id}`)}
+                    activeOpacity={0.8}
+                  >
+                    <Play size={13} color={colors.onPrimary} fill={colors.onPrimary} />
+                    <Text style={[styles.heroResumeText, { color: colors.onPrimary }]}>
+                      Resume
+                    </Text>
+                  </TouchableOpacity>
+                </TouchableOpacity>
+              );
+            })() : null
+          }
           columnWrapperStyle={
             viewMode === 'compact'
               ? [styles.columnWrapperLeft, { gap: compactGap }]
@@ -234,7 +331,8 @@ export default function LibraryScreen() {
       <TouchableOpacity
         style={[styles.fab, { backgroundColor: colors.primary }]}
         onPress={() => router.push('/explore')}
-        activeOpacity={0.8}
+        activeOpacity={0.85}
+        accessibilityLabel="Import Book"
       >
         <Plus size={26} color={colors.onPrimary} />
       </TouchableOpacity>
@@ -348,7 +446,73 @@ const styles = StyleSheet.create({
   },
   listPadding: {
     padding: 14,
-    paddingBottom: 80,
+    paddingBottom: 92,
+  },
+  heroCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    marginBottom: 14,
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.14,
+    shadowRadius: 5,
+  },
+  heroCover: {
+    width: 48,
+    height: 72,
+    borderRadius: 8,
+    overflow: 'hidden',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  heroCoverImage: {
+    width: '100%',
+    height: '100%',
+  },
+  heroInfo: {
+    flex: 1,
+    marginLeft: 12,
+    marginRight: 10,
+  },
+  heroEyebrow: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    marginBottom: 2,
+  },
+  heroTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  heroTrack: {
+    height: 4,
+    borderRadius: 2,
+    overflow: 'hidden',
+    marginTop: 8,
+  },
+  heroFill: {
+    height: '100%',
+  },
+  heroMeta: {
+    fontSize: 11,
+    marginTop: 4,
+    fontWeight: '500',
+  },
+  heroResumeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
+  heroResumeText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   columnWrapperLeft: {
     flexDirection: 'row',

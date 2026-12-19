@@ -251,6 +251,7 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
             styles.topBar,
             {
               backgroundColor: colors.surface,
+              borderBottomColor: colors.border,
               paddingTop: topPadding,
               height: 56 + topPadding,
             },
@@ -416,6 +417,7 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
             styles.bottomBar,
             {
               backgroundColor: colors.surface,
+              borderTopColor: colors.border,
               paddingBottom: bottomPadding,
             },
           ]}
@@ -425,20 +427,24 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
             style={styles.pageNavBtn}
             onPress={() => currentPage > 1 && onPageSelect(currentPage - 1)}
             disabled={currentPage <= 1}
+            activeOpacity={0.7}
           >
             <ChevronLeft size={22} color={currentPage <= 1 ? colors.border : colors.textPrimary} />
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.pageIndicatorPill, { backgroundColor: colors.surfaceVariant }]}
+            style={[
+              styles.pageIndicatorPill,
+              { backgroundColor: colors.surfaceVariant, borderColor: colors.border },
+            ]}
             onPress={() => {
               setJumpPageInput(String(currentPage));
               setShowJumpModal(true);
             }}
             activeOpacity={0.7}
           >
-            <Text style={[styles.pageIndicatorText, { color: colors.textPrimary }]}>
-              Page {currentPage} of {totalPages} ({progressPct}%)
+            <Text style={[styles.pageIndicatorText, { color: colors.textPrimary }]} numberOfLines={1}>
+              Page {currentPage} / {totalPages} • {progressPct}%
             </Text>
           </TouchableOpacity>
 
@@ -446,6 +452,7 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
             style={styles.pageNavBtn}
             onPress={() => currentPage < totalPages && onPageSelect(currentPage + 1)}
             disabled={currentPage >= totalPages}
+            activeOpacity={0.7}
           >
             <ChevronRight
               size={22}
@@ -1256,6 +1263,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     elevation: 4,
     shadowColor: '#000',
     shadowOpacity: 0.2,
@@ -1285,10 +1293,11 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    paddingTop: 14,
+    paddingTop: 12,
     paddingHorizontal: 16,
     borderTopLeftRadius: 18,
     borderTopRightRadius: 18,
+    borderTopWidth: StyleSheet.hairlineWidth,
     elevation: 8,
     shadowColor: '#000',
     shadowOpacity: 0.3,
@@ -1298,18 +1307,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 12,
   },
   pageNavBtn: {
-    padding: 8,
+    minWidth: 44,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: 22,
   },
   pageIndicatorPill: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+    minHeight: 38,
+    flexShrink: 1,
     borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   pageIndicatorText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
+    letterSpacing: 0.2,
   },
   modalOverlay: {
     flex: 1,
