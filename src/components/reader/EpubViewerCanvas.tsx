@@ -636,7 +636,10 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
           var cleanHref = href.split('#')[0];
           var spineItem = book.spine.get(href) || book.spine.get(cleanHref);
           if (!spineItem && book.spine && Array.isArray(book.spine.spineItems)) {
-            var targetTail = cleanHref.replace(/^(\.\.\/)+/, '');
+            var targetTail = cleanHref;
+            while (targetTail.indexOf('../') === 0) {
+              targetTail = targetTail.slice(3);
+            }
             for (var i = 0; i < book.spine.spineItems.length; i++) {
               var candidate = book.spine.spineItems[i];
               if (candidate && candidate.href && (candidate.href === cleanHref || candidate.href.endsWith('/' + targetTail) || targetTail.endsWith('/' + candidate.href))) {
