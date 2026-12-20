@@ -1,5 +1,6 @@
 import { Asset } from 'expo-asset';
 import * as FileSystem from 'expo-file-system/legacy';
+import { logError, logInfo } from './logger';
 
 export interface EpubJsAssetUris {
   jszipUri: string;
@@ -48,10 +49,12 @@ async function prepareAssets(): Promise<EpubJsAssetUris> {
       Asset.fromModule(jszipModule).downloadAsync(),
       Asset.fromModule(epubJsModule).downloadAsync(),
     ]);
-    return {
+    const result = {
       jszipUri: a1.localUri || a1.uri,
       epubJsUri: a2.localUri || a2.uri,
     };
+    logInfo('EPUB Assets', `Prepared without documentDirectory: ${JSON.stringify(result)}`);
+    return result;
   }
 
   const dirInfo = await FileSystem.getInfoAsync(EPUBJS_DIR);
@@ -77,14 +80,17 @@ async function prepareAssets(): Promise<EpubJsAssetUris> {
           epubInfo.exists && (epubInfo.size || 0) > 0
         ) {
           needsRefresh = false;
+          logInfo('EPUB Assets', `Cache hit v${EPUBJS_VERSION} (jszip=${jszipInfo.size}, epub=${epubInfo.size})`);
         }
       }
     }
-  } catch {
+  } catch (err) {
+    logError('EPUB Assets Cache Check', err);
     needsRefresh = true;
   }
 
   if (needsRefresh) {
+    logInfo('EPUB Assets', `Copying bundled assets to ${EPUBJS_DIR}`);
     await Promise.all([
       FileSystem.deleteAsync(targetJszip, { idempotent: true }),
       FileSystem.deleteAsync(targetEpubJs, { idempotent: true }),
@@ -95,7 +101,20 @@ async function prepareAssets(): Promise<EpubJsAssetUris> {
       copyBundledAsset(epubJsModule, targetEpubJs),
     ]);
 
+    const [jszipInfo, epubInfo] = await Promise.all([
+      FileSystem.getInfoAsync(targetJszip),
+      FileSystem.getInfoAsync(targetEpubJs),
+    ]);
+
+    if (!jszipInfo.exists || !(jszipInfo.size && jszipInfo.size > 0)) {
+      throw new Error(`Copied jszip.min.js is missing or empty at ${targetJszip}`);
+    }
+    if (!epubInfo.exists || !(epubInfo.size && epubInfo.size > 0)) {
+      throw new Error(`Copied epub.min.js is missing or empty at ${targetEpubJs}`);
+    }
+
     await FileSystem.writeAsStringAsync(VERSION_FILE, EPUBJS_VERSION);
+    logInfo('EPUB Assets', `Copied v${EPUBJS_VERSION} (jszip=${jszipInfo.size}, epub=${epubInfo.size})`);
   }
 
   return {
@@ -108,6 +127,7 @@ export function ensureEpubJsAssetsReady(): Promise<EpubJsAssetUris> {
   if (!readyPromise) {
     readyPromise = prepareAssets().catch((err) => {
       readyPromise = null;
+      logError('EPUB Assets Prepare Failed', err);
       throw err;
     });
   }

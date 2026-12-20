@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -7,7 +7,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useTheme } from '../../contexts/ThemeContext';
 import { clearCrashLogs, exportCrashLogs, getCrashLogs } from '../../utils/logger';
 import { AlertConfig, ThemedAlert } from '../../components/common/ThemedAlert';
@@ -24,16 +24,22 @@ export default function AdvancedSettingsScreen() {
     message: '',
   });
 
-  const loadLogs = async () => {
+  const loadLogs = useCallback(async () => {
     setRefreshing(true);
     const content = await getCrashLogs();
     setLogsText(content);
     setRefreshing(false);
-  };
+  }, []);
 
   useEffect(() => {
     loadLogs();
-  }, []);
+  }, [loadLogs]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadLogs();
+    }, [loadLogs])
+  );
 
   const handleExportLogs = async () => {
     const res = await exportCrashLogs();
@@ -83,7 +89,7 @@ export default function AdvancedSettingsScreen() {
             <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>Crash Log Recorder</Text>
           </View>
           <Text style={[styles.cardDesc, { color: colors.textSecondary }]}>
-            ReadMe automatically records uncaught errors and PDF rendering exceptions locally. Dump or share crash logs for troubleshooting.
+            ReadMe automatically records uncaught errors, PDF &amp; EPUB loading diagnostics, and rendering exceptions locally. Dump or share crash logs for troubleshooting.
           </Text>
 
           <View style={styles.actionButtonsRow}>

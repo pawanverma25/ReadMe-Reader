@@ -1,8 +1,9 @@
 import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { Book, Highlight, ReaderSettings, TocItem } from '../../types';
 import { ensureEpubJsAssetsReady, EpubJsAssetUris } from '../../utils/epubjsAssets';
+import { logError, logInfo, logWarn } from '../../utils/logger';
 import {
   PdfViewerCanvasRef,
   SearchResultsPayload,
@@ -46,16 +47,55 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
   ) => {
     const webViewRef = useRef<WebView>(null);
     const epubLoadedRef = useRef<boolean>(false);
+    const firstRenderedRef = useRef<boolean>(false);
+    const lastStageRef = useRef<string>('init');
+    const nativeWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const onLoadErrorRef = useRef(onLoadError);
+    onLoadErrorRef.current = onLoadError;
     const [assetUris, setAssetUris] = useState<EpubJsAssetUris | null>(null);
 
+    const clearNativeWatchdog = () => {
+      if (nativeWatchdogRef.current) {
+        clearTimeout(nativeWatchdogRef.current);
+        nativeWatchdogRef.current = null;
+      }
+    };
+
     useEffect(() => {
+      let active = true;
+      firstRenderedRef.current = false;
+      epubLoadedRef.current = false;
+      lastStageRef.current = 'assets_start';
+      logInfo('EPUB Load', `Start book=${book.id} uri=${fileUri}`);
+
+      clearNativeWatchdog();
+      nativeWatchdogRef.current = setTimeout(() => {
+        if (!active || firstRenderedRef.current) return;
+        const msg = `Timed out opening EPUB at stage "${lastStageRef.current}" (18s).`;
+        logError('EPUB Load Timeout', `${msg} book=${book.id} uri=${fileUri}`);
+        onLoadErrorRef.current?.(msg);
+      }, 18000);
+
       ensureEpubJsAssetsReady()
-        .then(setAssetUris)
+        .then((uris) => {
+          if (!active) return;
+          lastStageRef.current = 'assets_ready';
+          logInfo('EPUB Load', `Assets ready: jszip=${uris.jszipUri} epub=${uris.epubJsUri}`);
+          setAssetUris(uris);
+        })
         .catch((err) => {
-          console.error('[EpubViewerCanvas] Failed to load offline EPUB.js assets:', err);
-          onLoadError?.(err?.message || 'Failed to load offline EPUB.js assets.');
+          if (!active) return;
+          clearNativeWatchdog();
+          const msg = err?.message || 'Failed to load offline EPUB.js assets.';
+          logError('EPUB Assets Error', `${msg} book=${book.id}`);
+          onLoadErrorRef.current?.(msg);
         });
-    }, []);
+
+      return () => {
+        active = false;
+        clearNativeWatchdog();
+      };
+    }, [book.id, fileUri]);
 
     useImperativeHandle(ref, () => ({
       jumpToPage: (page: number) => {
@@ -195,13 +235,29 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
         const data = JSON.parse(event.nativeEvent.data);
 
         switch (data.type) {
+          case 'STAGE':
+            if (data.stage) {
+              lastStageRef.current = String(data.stage);
+              logInfo('EPUB Stage', `${data.stage}${data.detail ? ` | ${data.detail}` : ''}`);
+            }
+            if (data.stage === 'rendition_rendered' || data.stage === 'rendition_displayed') {
+              firstRenderedRef.current = true;
+              clearNativeWatchdog();
+            }
+            break;
           case 'PAGE_CHANGE':
+            if (!firstRenderedRef.current) {
+              firstRenderedRef.current = true;
+              clearNativeWatchdog();
+            }
             if (typeof data.page === 'number' && typeof data.totalPages === 'number') {
               onPageChange(data.page, data.totalPages, typeof data.cfi === 'string' ? data.cfi : undefined);
             }
             break;
           case 'EPUB_LOADED':
             epubLoadedRef.current = true;
+            lastStageRef.current = 'epub_loaded';
+            logInfo('EPUB Load', `EPUB_LOADED totalPages=${data.totalPages || 0}`);
             break;
           case 'COVER_GENERATED':
             if (data.coverUrl && onCoverGenerated) {
@@ -245,15 +301,20 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
             }
             break;
           case 'CONSOLE_LOG':
-            console.log('[EpubViewerCanvas WebView]', data.level || 'log', data.message);
+            if (data.level === 'error') {
+              logError('EPUB WebView Console', data.message);
+            } else {
+              logWarn('EPUB WebView Console', data.message);
+            }
             break;
           case 'ERROR':
-            console.error('[EpubViewerCanvas WebView Error]', data.message);
-            onLoadError?.(data.message || 'Failed to open EPUB file.');
+            clearNativeWatchdog();
+            logError('EPUB WebView Error', `[stage=${lastStageRef.current}] ${data.message}`);
+            onLoadErrorRef.current?.(data.message || 'Failed to open EPUB file.');
             break;
         }
       } catch (e) {
-        console.warn('[EpubViewerCanvas] Error parsing WebView message:', e);
+        logWarn('EPUB Message Parse', e);
       }
     };
 
@@ -277,6 +338,8 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
       -webkit-tap-highlight-color: transparent;
     }
     #viewer {
+      position: fixed;
+      inset: 0;
       width: 100%;
       height: 100%;
       overflow: hidden;
@@ -312,11 +375,23 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
       z-index: 10;
     }
   </style>
-  <script src="${assetUris.jszipUri}"></script>
-  <script src="${assetUris.epubJsUri}"></script>
+  <script>
+    window.__EPUB_SCRIPT_ERRORS__ = [];
+    window.__onEpubScriptError = function(name, src) {
+      window.__EPUB_SCRIPT_ERRORS__.push(name + ' (' + src + ')');
+      if (window.ReactNativeWebView) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          type: 'ERROR',
+          message: 'Failed to load script: ' + name + ' from ' + src
+        }));
+      }
+    };
+  </script>
+  <script src="${assetUris.jszipUri}" onerror="window.__onEpubScriptError('jszip.min.js', this.src)"></script>
+  <script src="${assetUris.epubJsUri}" onerror="window.__onEpubScriptError('epub.min.js', this.src)"></script>
 </head>
 <body>
-  <div id="loading-status">Opening EPUB...</div>
+  <div id="loading-status">Loading EPUB engine...</div>
   <div id="viewer"></div>
   <div id="dim-overlay"></div>
   <div id="warmth-overlay"></div>
@@ -375,15 +450,37 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
         if (statusEl) statusEl.style.display = 'none';
       }
 
+      function setLoadingStatus(text) {
+        var statusEl = document.getElementById('loading-status');
+        if (statusEl) {
+          statusEl.style.display = 'flex';
+          statusEl.textContent = text;
+        }
+      }
+
+      function reportStage(stage, detail) {
+        postMsg({ type: 'STAGE', stage: stage, detail: detail || '' });
+      }
+
       window.onerror = function(message, source, lineno, colno, error) {
         var msg = String(message || (error && error.message) || 'Unknown WebView error');
         if (!firstPageRendered) {
           clearLoadWatchdog();
-          postMsg({ type: 'ERROR', message: msg });
+          postMsg({ type: 'ERROR', message: msg + ' (' + lineno + ':' + colno + ')' });
         } else {
           postMsg({ type: 'CONSOLE_LOG', level: 'error', message: msg + ' (' + lineno + ':' + colno + ')' });
         }
       };
+
+      window.addEventListener('unhandledrejection', function(event) {
+        var reason = event && event.reason;
+        var msg = reason ? String(reason.message || reason) : 'Unhandled promise rejection in EPUB WebView';
+        if (!firstPageRendered) {
+          postMsg({ type: 'CONSOLE_LOG', level: 'error', message: 'UnhandledRejection: ' + msg });
+        } else {
+          postMsg({ type: 'CONSOLE_LOG', level: 'warn', message: 'UnhandledRejection: ' + msg });
+        }
+      });
 
       if (typeof console !== 'undefined' && typeof console.error === 'function') {
         var origConsoleError = console.error;
@@ -599,9 +696,12 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
         viewerEl.innerHTML = '';
 
         var isScrolled = (currentSettings && currentSettings.readingMode === 'long_strip');
+        var vw = window.innerWidth || document.documentElement.clientWidth || 360;
+        var vh = window.innerHeight || document.documentElement.clientHeight || 640;
+        reportStage('rendition_create', 'mode=' + (isScrolled ? 'scrolled' : 'paginated') + ' size=' + vw + 'x' + vh);
         rendition = book.renderTo('viewer', {
-          width: '100%',
-          height: '100%',
+          width: vw,
+          height: vh,
           flow: isScrolled ? 'scrolled-doc' : 'paginated',
           manager: isScrolled ? 'continuous' : 'default',
           allowScriptedContent: true
@@ -611,6 +711,11 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
 
         rendition.on('relocated', function(location) {
           if (!location || !location.start) return;
+          if (!firstPageRendered) {
+            firstPageRendered = true;
+            clearLoadWatchdog();
+            hideLoadingStatus();
+          }
           if (pendingInitialPage > 1 && !locationsReady && !userNavigated) {
             return;
           }
@@ -701,6 +806,7 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
           firstPageRendered = true;
           clearLoadWatchdog();
           hideLoadingStatus();
+          reportStage('rendition_rendered', 'ok');
         });
 
         var displayTarget = undefined;
@@ -710,18 +816,23 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
           displayTarget = book.locations.cfiFromLocation(Math.max(0, targetCfiOrPage - 1));
         }
 
+        setLoadingStatus('Rendering first page...');
+        reportStage('rendition_display_start', displayTarget ? String(displayTarget) : 'start');
         rendition.display(displayTarget).then(function() {
           firstPageRendered = true;
           clearLoadWatchdog();
           hideLoadingStatus();
+          reportStage('rendition_displayed', 'ok');
           renderHighlights();
           startBackgroundLocations();
         }).catch(function(err) {
           if (displayTarget !== undefined) {
+            reportStage('rendition_display_fallback', String(err && err.message ? err.message : err));
             return rendition.display().then(function() {
               firstPageRendered = true;
               clearLoadWatchdog();
               hideLoadingStatus();
+              reportStage('rendition_displayed', 'fallback_ok');
               renderHighlights();
               startBackgroundLocations();
             });
@@ -729,28 +840,46 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
           throw err;
         }).catch(function(err) {
           clearLoadWatchdog();
-          var statusEl = document.getElementById('loading-status');
-          if (statusEl) statusEl.textContent = 'Failed to display EPUB.';
+          setLoadingStatus('Failed to display EPUB.');
           postMsg({ type: 'ERROR', message: String(err && err.message ? err.message : err) });
         });
       }
 
       function loadArrayBuffer(url) {
         return new Promise(function(resolve, reject) {
-          var xhr = new XMLHttpRequest();
-          xhr.open('GET', url, true);
-          xhr.responseType = 'arraybuffer';
-          xhr.onload = function() {
-            if ((xhr.status === 200 || xhr.status === 0) && xhr.response) {
-              resolve(xhr.response);
-            } else {
-              reject(new Error('XHR status ' + xhr.status));
-            }
-          };
-          xhr.onerror = function() {
-            reject(new Error('XHR failed for ' + url));
-          };
-          xhr.send();
+          function attempt(targetUrl, allowRetry) {
+            var xhr = new XMLHttpRequest();
+            xhr.open('GET', targetUrl, true);
+            xhr.responseType = 'arraybuffer';
+            xhr.onload = function() {
+              if ((xhr.status === 200 || xhr.status === 0) && xhr.response && xhr.response.byteLength > 0) {
+                resolve(xhr.response);
+              } else if (allowRetry) {
+                var encoded = encodeURI(url);
+                if (encoded !== targetUrl) {
+                  attempt(encoded, false);
+                } else {
+                  reject(new Error('XHR status ' + xhr.status + ' (empty=' + !xhr.response + ')'));
+                }
+              } else {
+                reject(new Error('XHR status ' + xhr.status + ' (empty=' + !xhr.response + ')'));
+              }
+            };
+            xhr.onerror = function() {
+              if (allowRetry) {
+                var encoded = encodeURI(url);
+                if (encoded !== targetUrl) {
+                  attempt(encoded, false);
+                } else {
+                  reject(new Error('XHR failed for ' + targetUrl));
+                }
+              } else {
+                reject(new Error('XHR failed for ' + targetUrl));
+              }
+            };
+            xhr.send();
+          }
+          attempt(url, true);
         });
       }
 
@@ -957,6 +1086,7 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
         }, 15000);
 
         try {
+          reportStage('scripts_check', 'JSZip=' + typeof window.JSZip + ' ePub=' + typeof window.ePub);
           if (typeof window.JSZip !== 'function') {
             throw new Error('JSZip library failed to load.');
           }
@@ -964,11 +1094,45 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
             throw new Error('ePub.js library failed to load.');
           }
 
+          setLoadingStatus('Reading EPUB file...');
+          reportStage('xhr_start', window.__EPUB_FILE_URI__);
           var buffer = await loadArrayBuffer(window.__EPUB_FILE_URI__);
-          book = window.ePub(buffer);
-          await book.ready;
+          reportStage('xhr_done', 'bytes=' + buffer.byteLength);
+
+          setLoadingStatus('Parsing EPUB...');
+          var headerBytes = new Uint8Array(buffer.slice(0, 4));
+          var headerHex = Array.prototype.map.call(headerBytes, function(b) {
+            return ('0' + b.toString(16)).slice(-2);
+          }).join('');
+          if (headerBytes.length < 2 || headerBytes[0] !== 0x50 || headerBytes[1] !== 0x4b) {
+            throw new Error('File is not a valid EPUB/ZIP archive (header=0x' + headerHex + ', bytes=' + buffer.byteLength + ').');
+          }
+
+          reportStage('epub_init', 'opening archive header=0x' + headerHex);
+          book = window.ePub();
+          var openFailedErr = null;
+          if (typeof book.on === 'function') {
+            book.on('openFailed', function(err) {
+              openFailedErr = err || new Error('EPUB openFailed event fired');
+            });
+          }
+          await book.open(buffer);
+          if (openFailedErr) {
+            throw openFailedErr;
+          }
+          var initialSpineCount = book.spine ? book.spine.length : 0;
+          reportStage('epub_unpacked', 'spine=' + initialSpineCount);
+          await Promise.race([
+            book.opened,
+            new Promise(function(_, reject) {
+              setTimeout(function() {
+                reject(new Error('Timed out waiting for EPUB book.opened after unpack (10s).'));
+              }, 10000);
+            })
+          ]);
 
           totalVirtualPages = Math.max(1, book.spine ? book.spine.length : 1);
+          reportStage('book_opened', 'spine=' + totalVirtualPages);
           createRendition(initialCfi || initialPage);
           postMsg({ type: 'EPUB_LOADED', totalPages: totalVirtualPages });
 
@@ -1015,7 +1179,12 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
     }, [assetUris]);
 
     if (!assetUris) {
-      return <View style={styles.container} />;
+      return (
+        <View style={[styles.container, styles.assetLoadingContainer]}>
+          <ActivityIndicator size="large" color="#8B5CF6" />
+          <Text style={styles.assetLoadingText}>Preparing EPUB engine...</Text>
+        </View>
+      );
     }
 
     return (
@@ -1027,7 +1196,26 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
           injectedJavaScriptBeforeContentLoaded={injectedJS}
           onMessage={handleMessage}
           onLoadEnd={() => {
+            lastStageRef.current = 'webview_load_end';
+            logInfo('EPUB Load', 'WebView onLoadEnd fired');
             webViewRef.current?.injectJavaScript(injectedJS);
+          }}
+          onError={(syntheticEvent) => {
+            clearNativeWatchdog();
+            const desc = syntheticEvent?.nativeEvent?.description || 'WebView failed to load.';
+            logError('EPUB WebView onError', desc);
+            onLoadErrorRef.current?.(desc);
+          }}
+          onHttpError={(syntheticEvent) => {
+            const code = syntheticEvent?.nativeEvent?.statusCode;
+            logWarn('EPUB WebView onHttpError', `status=${code}`);
+          }}
+          onRenderProcessGone={(syntheticEvent) => {
+            clearNativeWatchdog();
+            const didCrash = syntheticEvent?.nativeEvent?.didCrash;
+            const msg = `EPUB WebView renderer process stopped (didCrash=${Boolean(didCrash)}).`;
+            logError('EPUB WebView Crash', msg);
+            onLoadErrorRef.current?.(msg);
           }}
           style={styles.webview}
           allowFileAccess={true}
@@ -1049,6 +1237,17 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#000000',
+  },
+  assetLoadingContainer: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  assetLoadingText: {
+    color: '#A1A1AA',
+    fontSize: 14,
+    fontWeight: '600',
+    marginTop: 12,
   },
   webview: {
     flex: 1,

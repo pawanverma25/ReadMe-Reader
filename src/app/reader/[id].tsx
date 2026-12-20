@@ -29,6 +29,7 @@ import { EpubViewerCanvas } from '../../components/reader/EpubViewerCanvas';
 import { ReaderOverlay } from '../../components/reader/ReaderOverlay';
 import { Highlight, HighlightColor, TocItem } from '../../types';
 import { resolveBookUri, saveBookFilePermanently, saveCoverImage } from '../../utils/storage';
+import { logError, logInfo } from '../../utils/logger';
 
 export default function ReaderScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -50,6 +51,7 @@ export default function ReaderScreen() {
   const [overlayVisible, setOverlayVisible] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadErrorKind, setLoadErrorKind] = useState<'missing' | 'open'>('missing');
   const [isRelinking, setIsRelinking] = useState<boolean>(false);
   const [resolvedUri, setResolvedUri] = useState<string | null>(null);
 
@@ -162,18 +164,24 @@ export default function ReaderScreen() {
       try {
         setLoading(true);
         setLoadError(null);
+        setLoadErrorKind('missing');
+        logInfo('ReaderScreen', `Opening book=${book.id} format=${book.format || 'pdf'} uri=${book.uri}`);
 
         const realUri = await resolveBookUri(book.uri);
         if (!realUri) {
           if (isMounted) {
             const label = book.format === 'epub' ? 'EPUB book' : 'PDF document';
-            setLoadError(`${label} was moved, cleared from cache during an update, or is no longer accessible.`);
+            const msg = `${label} was moved, cleared from cache during an update, or is no longer accessible.`;
+            logError('ReaderScreen Missing File', `book=${book.id} uri=${book.uri}`);
+            setLoadErrorKind('missing');
+            setLoadError(msg);
           }
           return;
         }
 
         // If path healed/changed (e.g. from /data/user/0 to /data/data or found in documents)
         if (realUri !== book.uri) {
+          logInfo('ReaderScreen', `Healed URI: ${book.uri} -> ${realUri}`);
           await updateBookUri(book.id, realUri);
         }
 
@@ -182,9 +190,10 @@ export default function ReaderScreen() {
           setLoading(false);
         }
       } catch (err: any) {
-        console.error('[ReaderScreen] Error verifying PDF file:', err);
+        logError('ReaderScreen Verify Error', err);
         if (isMounted) {
           const label = book.format === 'epub' ? 'EPUB' : 'PDF';
+          setLoadErrorKind('missing');
           setLoadError(`Unable to open ${label} file (${err.message || 'File error'}).`);
         }
       } finally {
@@ -312,13 +321,19 @@ export default function ReaderScreen() {
               <AlertTriangle size={36} color={colors.danger} />
             </View>
             <Text style={[styles.errorTitle, { color: colors.textPrimary }]}>
-              {isEpub ? 'EPUB File Not Found' : 'PDF File Not Found'}
+              {loadErrorKind === 'open'
+                ? `Unable to Open ${isEpub ? 'EPUB' : 'PDF'}`
+                : isEpub
+                ? 'EPUB File Not Found'
+                : 'PDF File Not Found'}
             </Text>
             <Text style={[styles.errorDescription, { color: colors.textSecondary }]}>
               {loadError}
             </Text>
             <Text style={[styles.errorSubtext, { color: colors.textSecondary }]}>
-              Select the {isEpub ? 'EPUB' : 'PDF'} file again to relink it. Your reading progress, bookmarks, and notes will be preserved.
+              {loadErrorKind === 'open'
+                ? 'Check Settings → Advanced & Diagnostics for the recorded diagnostic log, or try relinking a valid file.'
+                : `Select the ${isEpub ? 'EPUB' : 'PDF'} file again to relink it. Your reading progress, bookmarks, and notes will be preserved.`}
             </Text>
 
             <TouchableOpacity
@@ -369,7 +384,11 @@ export default function ReaderScreen() {
             const found = (book.highlights || []).find((h) => h.id === hlId);
             if (found) setTappedHighlight(found);
           }}
-          onLoadError={(msg) => setLoadError(msg)}
+          onLoadError={(msg) => {
+            logError('ReaderScreen EPUB LoadError', `book=${book.id} msg=${msg}`);
+            setLoadErrorKind('open');
+            setLoadError(msg);
+          }}
         />
       ) : (
         <PdfViewerCanvas

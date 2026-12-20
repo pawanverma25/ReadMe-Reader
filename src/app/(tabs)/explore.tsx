@@ -48,47 +48,68 @@ export default function ExploreScreen() {
       const res = await DocumentPicker.getDocumentAsync({
         type: ['application/pdf', 'application/epub+zip'],
         copyToCacheDirectory: true,
+        multiple: true,
       });
 
       if (!res.canceled && res.assets && res.assets.length > 0) {
-        const file = res.assets[0];
-        const fileName = file.name || 'Imported Book';
-        const isEpub =
-          fileName.toLowerCase().endsWith('.epub') ||
-          Boolean(file.mimeType && file.mimeType.toLowerCase().includes('epub'));
-        const format = isEpub ? 'epub' : 'pdf';
-        const title = fileName.replace(/\.(pdf|epub)$/i, '');
+        let lastBook: Awaited<ReturnType<typeof addBook>> | null = null;
+        let importedCount = 0;
 
-        // Copy from temporary picker cache to persistent internal app storage
-        const permanentUri = await saveBookFilePermanently(file.uri, fileName);
+        for (const file of res.assets) {
+          const fileName = file.name || 'Imported Book';
+          const isEpub =
+            fileName.toLowerCase().endsWith('.epub') ||
+            Boolean(file.mimeType && file.mimeType.toLowerCase().includes('epub'));
+          const format = isEpub ? 'epub' : 'pdf';
+          const title = fileName.replace(/\.(pdf|epub)$/i, '');
 
-        const newBook = await addBook({
-          title,
-          author: isEpub ? 'Local EPUB Book' : 'Local PDF Document',
-          format,
-          uri: permanentUri,
-          fileSize: file.size || 2500000,
-          totalPages: 1,
-          coverColor: colors.primary,
-          description: `Imported from device storage (${file.name})`,
-          categoryIds: ['cat-all'],
-        });
+          // Copy from temporary picker cache to persistent internal app storage
+          const permanentUri = await saveBookFilePermanently(file.uri, fileName);
 
-        showAlert({
-          title: `${isEpub ? 'EPUB' : 'PDF'} Imported Successfully`,
-          message: `"${title}" has been added to your local library!`,
-          type: 'success',
-          confirmText: 'Read Now',
-          cancelText: 'Library',
-          onConfirm: () => {
-            hideAlert();
-            router.push(`/reader/${newBook.id}`);
-          },
-          onCancel: () => {
-            hideAlert();
-            router.push('/(tabs)');
-          },
-        });
+          lastBook = await addBook({
+            title,
+            author: isEpub ? 'Local EPUB Book' : 'Local PDF Document',
+            format,
+            uri: permanentUri,
+            fileSize: file.size || 2500000,
+            totalPages: 1,
+            coverColor: colors.primary,
+            description: `Imported from device storage (${file.name})`,
+            categoryIds: ['cat-all'],
+          });
+          importedCount++;
+        }
+
+        if (importedCount === 1 && lastBook) {
+          const importedBook = lastBook;
+          const label = importedBook.format === 'epub' ? 'EPUB' : 'PDF';
+          showAlert({
+            title: `${label} Imported Successfully`,
+            message: `"${importedBook.title}" has been added to your local library!`,
+            type: 'success',
+            confirmText: 'Read Now',
+            cancelText: 'Library',
+            onConfirm: () => {
+              hideAlert();
+              router.push(`/reader/${importedBook.id}`);
+            },
+            onCancel: () => {
+              hideAlert();
+              router.push('/(tabs)');
+            },
+          });
+        } else if (importedCount > 1) {
+          showAlert({
+            title: 'Books Imported',
+            message: `${importedCount} books have been added to your local library!`,
+            type: 'success',
+            confirmText: 'Go to Library',
+            onConfirm: () => {
+              hideAlert();
+              router.push('/(tabs)');
+            },
+          });
+        }
       }
     } catch (error) {
       console.error('Book file pick error:', error);
@@ -106,13 +127,14 @@ export default function ExploreScreen() {
 
   const totalReadingMins = books.reduce((acc, b) => acc + (b.readingTimeMinutes || 0), 0);
   const totalBookmarks = books.reduce((acc, b) => acc + (b.bookmarks?.length || 0), 0);
+  const totalHighlights = books.reduce((acc, b) => acc + (b.highlights?.length || 0), 0);
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <Text style={[styles.title, { color: colors.textPrimary }]}>Import Books</Text>
         <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-          Add local PDF &amp; EPUB eBooks from device storage
+          Add local PDF &amp; EPUB documents from device storage
         </Text>
       </View>
 
@@ -179,6 +201,10 @@ export default function ExploreScreen() {
             <View style={styles.statItem}>
               <Text style={[styles.statNum, { color: colors.primary }]}>{totalBookmarks}</Text>
               <Text style={[styles.statLbl, { color: colors.textSecondary }]}>Bookmarks</Text>
+            </View>
+            <View style={styles.statItem}>
+              <Text style={[styles.statNum, { color: colors.primary }]}>{totalHighlights}</Text>
+              <Text style={[styles.statLbl, { color: colors.textSecondary }]}>Highlights</Text>
             </View>
             <View style={styles.statItem}>
               <Text style={[styles.statNum, { color: colors.primary }]}>{totalReadingMins}m</Text>

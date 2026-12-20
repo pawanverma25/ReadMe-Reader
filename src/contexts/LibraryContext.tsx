@@ -34,6 +34,7 @@ interface LibraryContextType {
   recordReadingTime: (bookId: string, seconds: number, isIncognito?: boolean) => Promise<void>;
   updateBookCover: (bookId: string, coverUrl: string) => Promise<void>;
   updateBookUri: (bookId: string, newUri: string, newFileSize?: number) => Promise<void>;
+  updateBookMetadata: (bookId: string, metadata: { title?: string; author?: string }) => Promise<void>;
   toggleBookmark: (bookId: string, page: number, title?: string) => Promise<void>;
   updateBookmarkNote: (bookId: string, bookmarkId: string, note: string) => Promise<void>;
   deleteBookmark: (bookId: string, bookmarkId: string) => Promise<void>;
@@ -178,6 +179,24 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ...b,
           uri: newUri,
           fileSize: newFileSize ?? b.fileSize,
+        };
+      });
+      saveStoredBooks(updated);
+      return updated;
+    });
+  };
+
+  const updateBookMetadata = async (
+    bookId: string,
+    metadata: { title?: string; author?: string }
+  ) => {
+    setBooks((prev) => {
+      const updated = prev.map((b) => {
+        if (b.id !== bookId) return b;
+        return {
+          ...b,
+          ...(metadata.title !== undefined && metadata.title.trim() ? { title: metadata.title.trim() } : {}),
+          ...(metadata.author !== undefined ? { author: metadata.author.trim() } : {}),
         };
       });
       saveStoredBooks(updated);
@@ -384,6 +403,7 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         recordReadingTime,
         updateBookCover,
         updateBookUri,
+        updateBookMetadata,
         toggleBookmark,
         updateBookmarkNote,
         deleteBookmark,

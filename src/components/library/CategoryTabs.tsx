@@ -37,7 +37,9 @@ export const CategoryTabs: React.FC<CategoryTabsProps> = ({
               key={cat.id}
               style={[
                 styles.tabPill,
-                isActive && [styles.activeTabPill, { backgroundColor: colors.primaryContainer }],
+                isActive
+                  ? [styles.activeTabPill, { backgroundColor: colors.primaryContainer, borderColor: 'transparent' }]
+                  : { borderColor: colors.border },
               ]}
               onPress={() => onSelectCategory(cat.id)}
               activeOpacity={0.7}
@@ -90,7 +92,7 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     paddingVertical: 6,
   },
   scrollContent: {
@@ -102,8 +104,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 7,
     borderRadius: 20,
+    borderWidth: 1,
     marginRight: 8,
   },
   activeTabPill: {

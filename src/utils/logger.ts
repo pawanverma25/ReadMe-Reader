@@ -34,30 +34,44 @@ const appendToLogFile = (logEntry: string): Promise<void> => {
   return writeQueue;
 };
 
-export const logError = async (context: string, error?: any): Promise<void> => {
+type LogLevel = 'INFO' | 'WARN' | 'ERROR';
+
+const formatLogDetails = (error?: any): string => {
+  if (!error) return 'No details';
+  if (error instanceof Error) {
+    return `${error.name}: ${error.message}\nStack: ${error.stack || 'No stack'}`;
+  }
+  if (typeof error === 'string') {
+    return error;
+  }
+  try {
+    return JSON.stringify(error, Object.getOwnPropertyNames(error));
+  } catch {
+    return String(error);
+  }
+};
+
+const writeLog = async (level: LogLevel, context: string, details?: any): Promise<void> => {
   try {
     const timestamp = new Date().toISOString();
-    let errDetails = 'No details';
-
-    if (error) {
-      if (error instanceof Error) {
-        errDetails = `${error.name}: ${error.message}\nStack: ${error.stack || 'No stack'}`;
-      } else if (typeof error === 'string') {
-        errDetails = error;
-      } else {
-        try {
-          errDetails = JSON.stringify(error, Object.getOwnPropertyNames(error));
-        } catch {
-          errDetails = String(error);
-        }
-      }
-    }
-
-    const logEntry = `[${timestamp}] [${context}]\n${errDetails}\n----------------------------------------\n`;
+    const errDetails = formatLogDetails(details);
+    const logEntry = `[${timestamp}] [${level}] [${context}]\n${errDetails}\n----------------------------------------\n`;
     await appendToLogFile(logEntry);
-  } catch (e) {
+  } catch {
     // Silent fail to avoid loop
   }
+};
+
+export const logError = async (context: string, error?: any): Promise<void> => {
+  await writeLog('ERROR', context, error);
+};
+
+export const logWarn = async (context: string, details?: any): Promise<void> => {
+  await writeLog('WARN', context, details);
+};
+
+export const logInfo = async (context: string, details?: any): Promise<void> => {
+  await writeLog('INFO', context, details);
 };
 
 let isCrashLoggingInitialized = false;
@@ -108,11 +122,15 @@ export const setupGlobalCrashLogging = (): void => {
   };
 
   // Unhandled promise rejections
-  if (typeof globalAny.onunhandledrejection !== 'undefined') {
+  try {
+    const prevUnhandled = globalAny.onunhandledrejection;
     globalAny.onunhandledrejection = (event: any) => {
       logError('Unhandled Promise Rejection', event?.reason || event);
+      if (typeof prevUnhandled === 'function') {
+        prevUnhandled(event);
+      }
     };
-  }
+  } catch (_) {}
 };
 
 export const getCrashLogs = async (): Promise<string> => {

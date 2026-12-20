@@ -13,11 +13,12 @@ import { useRouter } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useReaderSettings } from '../../contexts/ReaderContext';
+import { AppThemes } from '../../constants/theme';
 import { ThemePreset } from '../../types';
 import { ArrowLeft, Check, X } from 'lucide-react-native';
 
 export default function AppearanceScreen() {
-  const { colors, themeMode, themePreset, pureBlackDarkMode, setThemeMode, setThemePreset, setPureBlackDarkMode } = useTheme();
+  const { colors, isDark, themeMode, themePreset, pureBlackDarkMode, setThemeMode, setThemePreset, setPureBlackDarkMode } = useTheme();
   const router = useRouter();
   const { settings, updateSettings } = useReaderSettings();
 
@@ -26,17 +27,33 @@ export default function AppearanceScreen() {
 
   const tabletMode = settings.tabletUiMode || 'auto';
 
-  const themePresetsConfig: { id: ThemePreset; name: string; primaryColor: string; bgNav: string }[] = [
-    { id: 'default', name: 'Default', primaryColor: '#EC407A', bgNav: '#241E2B' },
-    { id: 'dynamic', name: 'Dynamic', primaryColor: '#2DD4BF', bgNav: '#1D2F2F' },
-    { id: 'catppuccin', name: 'Catppuccin', primaryColor: '#C6A0F6', bgNav: '#313244' },
-    { id: 'green_apple', name: 'Green Apple', primaryColor: '#4ADE80', bgNav: '#1E2F26' },
-    { id: 'nord', name: 'Nord', primaryColor: '#88C0D0', bgNav: '#2E3440' },
-    { id: 'tokyo_night', name: 'Tokyo Night', primaryColor: '#7AA2F7', bgNav: '#24283B' },
-    { id: 'dracula', name: 'Dracula', primaryColor: '#FF79C6', bgNav: '#343746' },
-    { id: 'solarized', name: 'Solarized', primaryColor: '#B58900', bgNav: '#073642' },
-    { id: 'sepia', name: 'Sepia Warm', primaryColor: '#D97706', bgNav: '#292524' },
-  ];
+  const themePresetsConfig: {
+    id: ThemePreset;
+    name: string;
+    primaryColor: string;
+    bg: string;
+    bgNav: string;
+  }[] = (
+    [
+      { id: 'default', name: 'Default' },
+      { id: 'dynamic', name: 'Dynamic' },
+      { id: 'catppuccin', name: 'Catppuccin' },
+      { id: 'green_apple', name: 'Green Apple' },
+      { id: 'nord', name: 'Nord' },
+      { id: 'tokyo_night', name: 'Tokyo Night' },
+      { id: 'dracula', name: 'Dracula' },
+      { id: 'solarized', name: 'Solarized' },
+      { id: 'sepia', name: 'Sepia Warm' },
+    ] as { id: ThemePreset; name: string }[]
+  ).map((preset) => {
+    const scheme = AppThemes[preset.id][isDark ? 'dark' : 'light'];
+    return {
+      ...preset,
+      primaryColor: scheme.primary,
+      bg: isDark && pureBlackDarkMode ? '#000000' : scheme.background,
+      bgNav: scheme.surface,
+    };
+  });
 
   const handleSelectTabletMode = async (mode: 'auto' | 'always' | 'landscape' | 'never') => {
     updateSettings({ tabletUiMode: mode });
@@ -116,7 +133,7 @@ export default function AppearanceScreen() {
                 activeOpacity={0.8}
               >
                 {/* Mock phone preview */}
-                <View style={[styles.phoneMockup, { backgroundColor: colors.background }]}>
+                <View style={[styles.phoneMockup, { backgroundColor: p.bg }]}>
                   <View style={[styles.mockTopBar, { backgroundColor: p.bgNav }]} />
                   <View style={styles.mockContent}>
                     <View style={[styles.mockCardItem, { backgroundColor: p.primaryColor }]} />

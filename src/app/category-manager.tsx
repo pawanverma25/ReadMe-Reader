@@ -13,12 +13,22 @@ import { useRouter } from 'expo-router';
 import { useTheme } from '../contexts/ThemeContext';
 import { useLibrary } from '../contexts/LibraryContext';
 import { AlertConfig, ThemedAlert } from '../components/common/ThemedAlert';
+import { BlurView } from 'expo-blur';
 import { ArrowLeft, Edit2, Plus, Trash2, X } from 'lucide-react-native';
 
 export default function CategoryManagerScreen() {
   const { colors } = useTheme();
   const router = useRouter();
-  const { categories, createCategory, editCategory, deleteCategory } = useLibrary();
+  const { books, categories, createCategory, editCategory, deleteCategory } = useLibrary();
+
+  const getBookCount = (catId: string) => {
+    if (catId === 'cat-all') return books.length;
+    if (catId === 'cat-reading') return books.filter((b) => b.status === 'reading').length;
+    if (catId === 'cat-favorites')
+      return books.filter((b) => b.categoryIds.includes('cat-favorites') || b.rating === 5).length;
+    if (catId === 'cat-completed') return books.filter((b) => b.status === 'completed').length;
+    return books.filter((b) => b.categoryIds.includes(catId)).length;
+  };
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [newCatName, setNewCatName] = useState('');
@@ -86,7 +96,9 @@ export default function CategoryManagerScreen() {
           Categories appear as top tabs in your library. Books can belong to multiple categories.
         </Text>
 
-        {categories.map((cat) => (
+        {categories.map((cat) => {
+          const count = getBookCount(cat.id);
+          return (
           <View
             key={cat.id}
             style={[
@@ -100,14 +112,21 @@ export default function CategoryManagerScreen() {
                   {cat.name.substring(0, 1).toUpperCase()}
                 </Text>
               </View>
-              <Text style={[styles.catName, { color: colors.textPrimary }]}>{cat.name}</Text>
-              {cat.isDefault && (
-                <View style={[styles.defaultTag, { backgroundColor: colors.surfaceVariant }]}>
-                  <Text style={[styles.defaultTagText, { color: colors.textSecondary }]}>
-                    Default
-                  </Text>
+              <View style={styles.catInfo}>
+                <View style={styles.catNameRow}>
+                  <Text style={[styles.catName, { color: colors.textPrimary }]}>{cat.name}</Text>
+                  {cat.isDefault && (
+                    <View style={[styles.defaultTag, { backgroundColor: colors.surfaceVariant }]}>
+                      <Text style={[styles.defaultTagText, { color: colors.textSecondary }]}>
+                        Default
+                      </Text>
+                    </View>
+                  )}
                 </View>
-              )}
+                <Text style={[styles.catCount, { color: colors.textSecondary }]}>
+                  {count} {count === 1 ? 'book' : 'books'}
+                </Text>
+              </View>
             </View>
 
             {!cat.isDefault && (
@@ -131,12 +150,19 @@ export default function CategoryManagerScreen() {
               </View>
             )}
           </View>
-        ))}
+          );
+        })}
       </ScrollView>
 
       {/* Add Category Modal */}
-      <Modal visible={showAddModal} transparent animationType="fade">
+      <Modal
+        visible={showAddModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowAddModal(false)}
+      >
         <View style={styles.modalOverlay}>
+          <BlurView intensity={35} tint="dark" style={StyleSheet.absoluteFill} />
           <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>New Category</Text>
@@ -177,8 +203,14 @@ export default function CategoryManagerScreen() {
       </Modal>
 
       {/* Edit Category Modal */}
-      <Modal visible={Boolean(editingId)} transparent animationType="fade">
+      <Modal
+        visible={Boolean(editingId)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEditingId(null)}
+      >
         <View style={styles.modalOverlay}>
+          <BlurView intensity={35} tint="dark" style={StyleSheet.absoluteFill} />
           <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>Edit Category</Text>
@@ -282,10 +314,20 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
+  catInfo: {
+    marginLeft: 12,
+  },
+  catNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   catName: {
     fontSize: 15,
     fontWeight: '600',
-    marginLeft: 12,
+  },
+  catCount: {
+    fontSize: 12,
+    marginTop: 2,
   },
   defaultTag: {
     marginLeft: 10,
@@ -315,7 +357,7 @@ const styles = StyleSheet.create({
   modalCard: {
     width: '90%',
     maxWidth: 360,
-    borderRadius: 16,
+    borderRadius: 20,
     padding: 20,
     borderWidth: 1,
   },

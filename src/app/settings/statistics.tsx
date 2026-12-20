@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useLibrary } from '../../contexts/LibraryContext';
-import { ArrowLeft, BookOpen, CheckCircle, Clock } from 'lucide-react-native';
+import { ArrowLeft, Bookmark, BookOpen, CheckCircle, Clock, FileText, Highlighter } from 'lucide-react-native';
 
 export default function StatisticsScreen() {
   const { colors } = useTheme();
@@ -29,6 +29,12 @@ export default function StatisticsScreen() {
 
   const completedCount = books.filter((b) => b.status === 'completed').length;
   const startedCount = books.filter((b) => b.currentPage > 1).length;
+  const epubCount = books.filter((b) => b.format === 'epub' || b.uri?.toLowerCase().endsWith('.epub')).length;
+  const pdfCount = Math.max(0, books.length - epubCount);
+  const totalBookmarks = books.reduce((acc, b) => acc + (b.bookmarks?.length || 0), 0);
+  const totalHighlights = books.reduce((acc, b) => acc + (b.highlights?.length || 0), 0);
+  const overallCompletionPct =
+    books.length > 0 ? Math.round((completedCount / books.length) * 100) : 0;
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
@@ -77,8 +83,55 @@ export default function StatisticsScreen() {
             </View>
 
             <View style={styles.statBox}>
-              <Text style={[styles.statNum, { color: colors.textPrimary }]}>{books.length}</Text>
-              <Text style={[styles.statSub, { color: colors.textSecondary }]}>Local PDF</Text>
+              <Text style={[styles.statNum, { color: colors.textPrimary }]}>{pdfCount}</Text>
+              <Text style={[styles.statSub, { color: colors.textSecondary }]}>PDFs</Text>
+              <FileText size={16} color={colors.primary} style={{ marginTop: 6 }} />
+            </View>
+
+            <View style={styles.statBox}>
+              <Text style={[styles.statNum, { color: colors.textPrimary }]}>{epubCount}</Text>
+              <Text style={[styles.statSub, { color: colors.textSecondary }]}>EPUBs</Text>
+              <BookOpen size={16} color={colors.primary} style={{ marginTop: 6 }} />
+            </View>
+          </View>
+
+          <View style={styles.completionWrap}>
+            <View style={styles.completionHeader}>
+              <Text style={[styles.completionLabel, { color: colors.textSecondary }]}>
+                Overall Completion
+              </Text>
+              <Text style={[styles.completionPct, { color: colors.primary }]}>
+                {overallCompletionPct}%
+              </Text>
+            </View>
+            <View style={[styles.progressTrack, { backgroundColor: colors.surfaceVariant }]}>
+              <View
+                style={[
+                  styles.progressFill,
+                  { width: `${overallCompletionPct}%`, backgroundColor: colors.primary },
+                ]}
+              />
+            </View>
+          </View>
+        </View>
+
+        {/* Section: Annotations */}
+        <Text style={[styles.sectionLabel, { color: colors.primary, marginTop: 24 }]}>
+          Bookmarks &amp; Highlights
+        </Text>
+
+        <View style={[styles.statCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={styles.statGridRow}>
+            <View style={styles.statBox}>
+              <Text style={[styles.statNum, { color: colors.textPrimary }]}>{totalBookmarks}</Text>
+              <Text style={[styles.statSub, { color: colors.textSecondary }]}>Bookmarks</Text>
+              <Bookmark size={16} color={colors.primary} style={{ marginTop: 6 }} />
+            </View>
+
+            <View style={styles.statBox}>
+              <Text style={[styles.statNum, { color: colors.textPrimary }]}>{totalHighlights}</Text>
+              <Text style={[styles.statSub, { color: colors.textSecondary }]}>Highlights</Text>
+              <Highlighter size={16} color={colors.primary} style={{ marginTop: 6 }} />
             </View>
           </View>
         </View>
@@ -136,5 +189,34 @@ const styles = StyleSheet.create({
   statSub: {
     fontSize: 11,
     marginTop: 3,
+  },
+  completionWrap: {
+    marginTop: 18,
+    paddingTop: 14,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(128,128,128,0.25)',
+  },
+  completionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  completionLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  completionPct: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  progressTrack: {
+    height: 7,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 4,
   },
 });

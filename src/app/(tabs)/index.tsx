@@ -15,10 +15,12 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { SortOption, useLibrary } from '../../contexts/LibraryContext';
 import { CategoryTabs } from '../../components/library/CategoryTabs';
 import { BookCard } from '../../components/library/BookCard';
+import { BlurView } from 'expo-blur';
 import { Image } from 'expo-image';
 import {
   ArrowUpDown,
   BookOpen,
+  Check,
   FileText,
   Grid,
   LayoutGrid,
@@ -190,6 +192,9 @@ export default function LibraryScreen() {
                 onPress={() => setShowSortModal(true)}
               >
                 <ArrowUpDown size={22} color={colors.textPrimary} />
+                {sortOption !== 'lastRead' && (
+                  <View style={[styles.sortActiveDot, { backgroundColor: colors.primary }]} />
+                )}
               </TouchableOpacity>
             </View>
           </>
@@ -338,17 +343,24 @@ export default function LibraryScreen() {
       </TouchableOpacity>
 
       {/* Sort & View Filter Modal */}
-      <Modal visible={showSortModal} transparent animationType="slide">
+      <Modal
+        visible={showSortModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowSortModal(false)}
+      >
         <View style={styles.modalOverlay}>
+          <BlurView intensity={35} tint="dark" style={StyleSheet.absoluteFill} />
           <View
             style={[
               styles.sortModalCard,
               { backgroundColor: colors.card, borderColor: colors.border },
             ]}
           >
+            <View style={[styles.sheetHandle, { backgroundColor: colors.border }]} />
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
-                Filter & Sort Library
+                Filter &amp; Sort Library
               </Text>
               <TouchableOpacity onPress={() => setShowSortModal(false)}>
                 <X size={22} color={colors.textPrimary} />
@@ -371,7 +383,7 @@ export default function LibraryScreen() {
                   style={[
                     styles.sortItem,
                     { backgroundColor: colors.surface, borderColor: colors.border },
-                    isSelected && { borderColor: colors.primary, backgroundColor: colors.surfaceVariant },
+                    isSelected && { borderColor: colors.primary, backgroundColor: colors.primaryContainer },
                   ]}
                   onPress={() => {
                     setSortOption(opt.id);
@@ -387,6 +399,7 @@ export default function LibraryScreen() {
                   >
                     {opt.label}
                   </Text>
+                  {isSelected && <Check size={18} color={colors.primary} />}
                 </TouchableOpacity>
               );
             })}
@@ -430,6 +443,15 @@ const styles = StyleSheet.create({
   actionIcon: {
     padding: 8,
     marginLeft: 4,
+    position: 'relative',
+  },
+  sortActiveDot: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 7,
+    height: 7,
+    borderRadius: 4,
   },
   searchBar: {
     flex: 1,
@@ -566,10 +588,18 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sortModalCard: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     padding: 20,
-    borderTopWidth: 1,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  sheetHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 14,
   },
   modalHeader: {
     flexDirection: 'row',
@@ -588,6 +618,9 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
   },
   sortItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     padding: 14,
     borderRadius: 12,
     borderWidth: 1,

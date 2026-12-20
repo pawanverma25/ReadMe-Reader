@@ -14,7 +14,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { useReaderSettings } from '../../contexts/ReaderContext';
 import { ArrowLeft, RotateCcw } from 'lucide-react-native';
 import { NativeSlider } from '../../components/common/NativeSlider';
-import { ReadingMode } from '../../types';
+import { EpubFontFamily, ReadingMode } from '../../types';
 
 export default function ReaderSettingsScreen() {
   const { colors } = useTheme();
@@ -151,6 +151,106 @@ export default function ReaderSettingsScreen() {
           />
         </View>
 
+        {/* Section: EPUB Typography */}
+        <Text style={[styles.sectionLabel, { color: colors.primary, marginTop: 24 }]}>
+          EPUB Typography
+        </Text>
+
+        <View style={[styles.sliderBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Text style={[styles.fontLabel, { color: colors.textPrimary }]}>Font Family</Text>
+          <View style={styles.fontRow}>
+            {(
+              [
+                { id: 'serif', label: 'Serif' },
+                { id: 'sans-serif', label: 'Sans' },
+                { id: 'monospace', label: 'Mono' },
+              ] as { id: EpubFontFamily; label: string }[]
+            ).map((f) => {
+              const active = (settings.epubFontFamily || 'serif') === f.id;
+              return (
+                <TouchableOpacity
+                  key={f.id}
+                  style={[
+                    styles.fontPill,
+                    {
+                      backgroundColor: active ? colors.primary : colors.surfaceVariant,
+                      borderColor: active ? colors.primary : colors.border,
+                    },
+                  ]}
+                  onPress={() => updateSettings({ epubFontFamily: f.id })}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[
+                      styles.fontPillText,
+                      { color: active ? colors.onPrimary : colors.textPrimary },
+                    ]}
+                  >
+                    {f.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <View style={styles.sliderDivider} />
+
+          <NativeSlider
+            label="Font size"
+            value={settings.epubFontSize ?? 18}
+            min={12}
+            max={32}
+            step={1}
+            unit="px"
+            helpText="Default text size for EPUB books."
+            onChange={(epubFontSize) => updateSettings({ epubFontSize })}
+          />
+
+          <View style={styles.sliderDivider} />
+
+          <NativeSlider
+            label="Line height"
+            value={settings.epubLineHeight ?? 1.6}
+            min={1.2}
+            max={2.2}
+            step={0.1}
+            unit="x"
+            helpText="Line spacing multiplier for EPUB paragraphs."
+            onChange={(epubLineHeight) => updateSettings({ epubLineHeight })}
+          />
+        </View>
+
+        {/* Section: Display Filters */}
+        <Text style={[styles.sectionLabel, { color: colors.primary, marginTop: 24 }]}>
+          Display Filters
+        </Text>
+
+        <View style={[styles.sliderBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <NativeSlider
+            label="Dimming overlay"
+            value={settings.brightnessDim ?? 0}
+            min={0}
+            max={70}
+            step={5}
+            unit="%"
+            helpText="Reduces screen brightness beyond system minimum for night reading."
+            onChange={(brightnessDim) => updateSettings({ brightnessDim })}
+          />
+
+          <View style={styles.sliderDivider} />
+
+          <NativeSlider
+            label="Warmth filter"
+            value={settings.warmthFilter ?? 0}
+            min={0}
+            max={60}
+            step={5}
+            unit="%"
+            helpText="Adds a warm amber tint to reduce blue light."
+            onChange={(warmthFilter) => updateSettings({ warmthFilter })}
+          />
+        </View>
+
         {/* Section: Navigation & System */}
         <Text style={[styles.sectionLabel, { color: colors.primary, marginTop: 24 }]}>
           Navigation & System
@@ -268,6 +368,31 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     marginVertical: 8,
+  },
+  sliderDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(128,128,128,0.25)',
+    marginVertical: 14,
+  },
+  fontLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    marginBottom: 10,
+  },
+  fontRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  fontPill: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  fontPillText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   settingRow: {
     flexDirection: 'row',

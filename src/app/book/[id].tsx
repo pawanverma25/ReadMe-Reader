@@ -5,14 +5,17 @@ import {
     Bookmark,
     CheckCircle,
     Clock,
+    Edit3,
     FileText,
     FolderKanban,
     Heart,
+    Highlighter,
     Play,
     Share2,
     Trash2,
     X
 } from 'lucide-react-native';
+import { BlurView } from 'expo-blur';
 import { Image } from 'expo-image';
 import * as Sharing from 'expo-sharing';
 import { useState } from 'react';
@@ -21,6 +24,7 @@ import {
     ScrollView,
     StyleSheet,
     Text,
+    TextInput,
     TouchableOpacity,
     View,
 } from 'react-native';
@@ -33,11 +37,14 @@ export default function BookDetailsScreen() {
     const { id } = useLocalSearchParams<{ id: string }>();
     const { colors } = useTheme();
     const router = useRouter();
-    const { books, categories, updateBookCategories, toggleFavorite, deleteBook } = useLibrary();
+    const { books, categories, updateBookCategories, updateBookMetadata, toggleFavorite, deleteBook } = useLibrary();
 
     const book = books.find((b) => b.id === id);
 
     const [showCategoryModal, setShowCategoryModal] = useState(false);
+    const [showEditModal, setShowEditModal] = useState(false);
+    const [editTitle, setEditTitle] = useState('');
+    const [editAuthor, setEditAuthor] = useState('');
     const [coverError, setCoverError] = useState(false);
     const [alertConfig, setAlertConfig] = useState<AlertConfig>({
         visible: false,
@@ -109,14 +116,30 @@ export default function BookDetailsScreen() {
                 });
                 return;
             }
+            const isEpubFile = book.format === 'epub' || book.uri?.toLowerCase().endsWith('.epub');
             await Sharing.shareAsync(book.uri, {
-                mimeType: 'application/pdf',
+                mimeType: isEpubFile ? 'application/epub+zip' : 'application/pdf',
                 dialogTitle: `Open ${book.title} with...`,
-                UTI: 'com.adobe.pdf',
+                UTI: isEpubFile ? 'org.idpf.epub-container' : 'com.adobe.pdf',
             });
         } catch (err: any) {
-            console.warn('[BookDetailsScreen] Failed to share PDF:', err);
+            console.warn('[BookDetailsScreen] Failed to share file:', err);
         }
+    };
+
+    const handleOpenEditModal = () => {
+        setEditTitle(book.title);
+        setEditAuthor(book.author);
+        setShowEditModal(true);
+    };
+
+    const handleSaveMetadata = async () => {
+        if (!editTitle.trim()) return;
+        await updateBookMetadata(book.id, {
+            title: editTitle.trim(),
+            author: editAuthor.trim() || (book.format === 'epub' ? 'Local EPUB Book' : 'Local PDF Document'),
+        });
+        setShowEditModal(false);
     };
 
     return (
@@ -130,6 +153,15 @@ export default function BookDetailsScreen() {
                     Book Details
                 </Text>
                 <View style={styles.headerRightActions}>
+                    <TouchableOpacity
+                        style={styles.headerBtn}
+                        onPress={handleOpenEditModal}
+                        activeOpacity={0.7}
+                        accessibilityLabel="Edit book metadata"
+                    >
+                        <Edit3 size={20} color={colors.textPrimary} />
+                    </TouchableOpacity>
+
                     <TouchableOpacity
                         style={styles.headerBtn}
                         onPress={handleOpenWith}
@@ -178,7 +210,11 @@ export default function BookDetailsScreen() {
                             />
                         ) : (
                             <View style={styles.fallbackCoverBox}>
-                                <FileText size={32} color="#FFFFFF" style={{ marginBottom: 6 }} />
+                                {book.format === 'epub' ? (
+                                    <BookOpen size={32} color="#FFFFFF" style={{ marginBottom: 6 }} />
+                                ) : (
+                                    <FileText size={32} color="#FFFFFF" style={{ marginBottom: 6 }} />
+                                )}
                                 <Text style={styles.coverText}>{book.title.substring(0, 2).toUpperCase()}</Text>
                             </View>
                         )}
@@ -188,8 +224,22 @@ export default function BookDetailsScreen() {
                         <Text style={[styles.title, { color: colors.textPrimary }]}>{book.title}</Text>
                         <Text style={[styles.author, { color: colors.textSecondary }]}>{book.author}</Text>
 
-                        {/* Status & Favorite Tags */}
+                        {/* Status, Format & Favorite Tags */}
                         <View style={styles.tagRow}>
+                            <View
+                                style={[
+                                    styles.statusBadge,
+                                    {
+                                        backgroundColor: colors.primaryContainer,
+                                        marginRight: 6,
+                                    },
+                                ]}
+                            >
+                                <Text style={[styles.statusText, { color: colors.primary }]}>
+                                    {book.format === 'epub' ? 'EPUB' : 'PDF'}
+                                </Text>
+                            </View>
+
                             <View
                                 style={[
                                     styles.statusBadge,
@@ -275,6 +325,14 @@ export default function BookDetailsScreen() {
                                 {book.bookmarks.length}
                             </Text>
                             <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Bookmarks</Text>
+                        </View>
+
+                        <View style={styles.statBox}>
+                            <Highlighter size={16} color={colors.primary} />
+                            <Text style={[styles.statValue, { color: colors.textPrimary }]}>
+                                {(book.highlights || []).length}
+                            </Text>
+                            <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Highlights</Text>
                         </View>
                     </View>
                 </View>
@@ -365,6 +423,61 @@ export default function BookDetailsScreen() {
                 </View>
             </Modal>
 
+            {/* Edit Book Metadata Modal */}
+            <Modal visible={showEditModal} transparent animationType="fade" onRequestClose={() => setShowEditModal(false)}>
+                <View style={styles.modalOverlay}>
+                    <BlurView intensity={35} tint="dark" style={StyleSheet.absoluteFill} />
+                    <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                        <View style={styles.cardHeaderRow}>
+                            <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>Edit Book Details</Text>
+                            <TouchableOpacity onPress={() => setShowEditModal(false)}>
+                                <X size={22} color={colors.textPrimary} />
+                            </TouchableOpacity>
+                        </View>
+
+                        <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Title</Text>
+                        <TextInput
+                            style={[
+                                styles.textInput,
+                                { color: colors.textPrimary, borderColor: colors.border, backgroundColor: colors.surface },
+                            ]}
+                            value={editTitle}
+                            onChangeText={setEditTitle}
+                            placeholder="Book title"
+                            placeholderTextColor={colors.textSecondary}
+                            autoFocus
+                        />
+
+                        <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Author</Text>
+                        <TextInput
+                            style={[
+                                styles.textInput,
+                                { color: colors.textPrimary, borderColor: colors.border, backgroundColor: colors.surface },
+                            ]}
+                            value={editAuthor}
+                            onChangeText={setEditAuthor}
+                            placeholder="Author name"
+                            placeholderTextColor={colors.textSecondary}
+                        />
+
+                        <View style={styles.modalActionRow}>
+                            <TouchableOpacity
+                                style={[styles.modalSecondaryBtn, { backgroundColor: colors.surfaceVariant }]}
+                                onPress={() => setShowEditModal(false)}
+                            >
+                                <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>Cancel</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={[styles.modalPrimaryBtn, { backgroundColor: colors.primary }]}
+                                onPress={handleSaveMetadata}
+                            >
+                                <Text style={{ color: colors.onPrimary, fontWeight: '700' }}>Save</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
+
             {/* Custom Themed Alert Dialog */}
             <ThemedAlert {...alertConfig} />
         </SafeAreaView>
@@ -451,8 +564,10 @@ const styles = StyleSheet.create({
     },
     tagRow: {
         flexDirection: 'row',
+        flexWrap: 'wrap',
         marginTop: 8,
         alignItems: 'center',
+        rowGap: 6,
     },
     statusBadge: {
         paddingHorizontal: 8,
@@ -590,5 +705,35 @@ const styles = StyleSheet.create({
     catToggleName: {
         fontSize: 14,
         fontWeight: '600',
+    },
+    inputLabel: {
+        fontSize: 12,
+        fontWeight: '600',
+        marginBottom: 6,
+        marginTop: 4,
+    },
+    textInput: {
+        height: 46,
+        borderRadius: 12,
+        borderWidth: 1,
+        paddingHorizontal: 14,
+        fontSize: 15,
+        marginBottom: 12,
+    },
+    modalActionRow: {
+        flexDirection: 'row',
+        justifyContent: 'flex-end',
+        gap: 10,
+        marginTop: 8,
+    },
+    modalSecondaryBtn: {
+        paddingHorizontal: 18,
+        paddingVertical: 11,
+        borderRadius: 12,
+    },
+    modalPrimaryBtn: {
+        paddingHorizontal: 20,
+        paddingVertical: 11,
+        borderRadius: 12,
     },
 });
