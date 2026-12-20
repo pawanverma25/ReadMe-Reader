@@ -88,6 +88,7 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 
 export type ReadingMode = 'long_strip' | 'single_page_h' | 'single_page_v';
 export type ReaderTheme = 'oled' | 'dark' | 'sepia' | 'light';
+export type TapZonePreset = 'standard' | 'inverted' | 'right_hand' | 'left_hand' | 'l_shape';
 
 export interface ReaderSettings {
   readingMode: ReadingMode;
@@ -105,6 +106,11 @@ export interface ReaderSettings {
   volumeKeyNavigation?: boolean;
   showActionsOnLongTap: boolean;
   invertTapZones: boolean;
+  tapZonePreset?: TapZonePreset; // defaults to 'standard' (falls back to invertTapZones)
+  showReaderSearch?: boolean;    // default true
+  showReaderShare?: boolean;     // default true
+  showReaderBookmark?: boolean;  // default true
+  showReaderDrawer?: boolean;    // default true
   incognitoMode?: boolean;
   grayscale?: boolean;
   inverted?: boolean;

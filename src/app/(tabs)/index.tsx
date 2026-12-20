@@ -1,7 +1,11 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  Animated,
   FlatList,
   Modal,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  PanResponder,
   StyleSheet,
   Text,
   TextInput,
@@ -68,6 +72,97 @@ export default function LibraryScreen() {
   const [isSearching, setIsSearching] = useState(false);
   const [showSortModal, setShowSortModal] = useState(false);
   const [heroImgError, setHeroImgError] = useState(false);
+
+  // Auto-hide header animation (0 = visible, 1 = collapsed)
+  const HEADER_HEIGHT = 60;
+  const headerCollapseAnim = useRef(new Animated.Value(0)).current;
+  const isHeaderHiddenRef = useRef(false);
+  const lastScrollYRef = useRef(0);
+
+  const animateHeader = (hidden: boolean) => {
+    if (isHeaderHiddenRef.current === hidden) return;
+    isHeaderHiddenRef.current = hidden;
+    Animated.timing(headerCollapseAnim, {
+      toValue: hidden ? 1 : 0,
+      duration: 200,
+      useNativeDriver: false,
+    }).start();
+  };
+
+  React.useEffect(() => {
+    if (isSearching) {
+      animateHeader(false);
+    }
+  }, [isSearching]);
+
+  React.useEffect(() => {
+    lastScrollYRef.current = 0;
+    animateHeader(false);
+  }, [activeCategoryId]);
+
+  const handleListScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (isSearching) return;
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    const y = Math.max(0, contentOffset.y);
+    const dy = y - lastScrollYRef.current;
+    lastScrollYRef.current = y;
+    const canCollapse = contentSize.height - layoutMeasurement.height > HEADER_HEIGHT + 24;
+
+    if (y <= 12) {
+      animateHeader(false);
+    } else if (dy > 8 && y > 40 && canCollapse) {
+      animateHeader(true);
+    } else if (dy < -6) {
+      animateHeader(false);
+    }
+  };
+
+  const animatedHeaderHeight = headerCollapseAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [HEADER_HEIGHT, 0],
+  });
+  const animatedHeaderOpacity = headerCollapseAnim.interpolate({
+    inputRange: [0, 0.7, 1],
+    outputRange: [1, 0.2, 0],
+  });
+  const animatedHeaderTranslateY = headerCollapseAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -18],
+  });
+
+  // Swipeable categories via horizontal PanResponder
+  const categoriesRef = useRef(categories);
+  const activeCategoryIdRef = useRef(activeCategoryId);
+  const setActiveCategoryIdRef = useRef(setActiveCategoryId);
+  categoriesRef.current = categories;
+  activeCategoryIdRef.current = activeCategoryId;
+  setActiveCategoryIdRef.current = setActiveCategoryId;
+
+  const categoryPanResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_evt, gestureState) => {
+        const absDx = Math.abs(gestureState.dx);
+        const absDy = Math.abs(gestureState.dy);
+        return absDx > 20 && absDx > absDy * 1.6;
+      },
+      onPanResponderRelease: (_evt, gestureState) => {
+        const cats = categoriesRef.current;
+        if (cats.length <= 1) return;
+        const { dx, vx } = gestureState;
+        const passedThreshold = Math.abs(dx) > 55 || (Math.abs(vx) > 0.5 && Math.abs(dx) > 30);
+        if (!passedThreshold) return;
+
+        const currentIdx = cats.findIndex((c) => c.id === activeCategoryIdRef.current);
+        if (currentIdx === -1) return;
+
+        if (dx < 0 && currentIdx < cats.length - 1) {
+          setActiveCategoryIdRef.current(cats[currentIdx + 1].id);
+        } else if (dx > 0 && currentIdx > 0) {
+          setActiveCategoryIdRef.current(cats[currentIdx - 1].id);
+        }
+      },
+    })
+  ).current;
 
   // Most recently read active/started book for the Continue Reading hero card
   const continueBook = React.useMemo(() => {
@@ -140,8 +235,16 @@ export default function LibraryScreen() {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-      {/* Top Header */}
-      <View style={[styles.header, { borderBottomColor: colors.border }]}>
+      {/* Top Header (Auto-hides on scroll down, reveals on scroll up) */}
+      <Animated.View
+        style={{
+          height: animatedHeaderHeight,
+          opacity: animatedHeaderOpacity,
+          overflow: 'hidden',
+          transform: [{ translateY: animatedHeaderTranslateY }],
+        }}
+      >
+        <View style={[styles.header, { borderBottomColor: colors.border }]}>
         {isSearching ? (
           <View style={[styles.searchBar, { backgroundColor: colors.surface }]}>
             <Search size={18} color={colors.textSecondary} />
@@ -199,7 +302,8 @@ export default function LibraryScreen() {
             </View>
           </>
         )}
-      </View>
+        </View>
+      </Animated.View>
 
       {/* Category Tabs */}
       <CategoryTabs
@@ -210,7 +314,8 @@ export default function LibraryScreen() {
         getCategoryCount={getCategoryCount}
       />
 
-      {/* Book Grid / List */}
+      {/* Book Grid / List (Swipe left/right to switch categories) */}
+      <View style={styles.swipeArea} {...categoryPanResponder.panHandlers}>
       {sortedBooks.length === 0 ? (
         <View style={styles.emptyContainer}>
           <BookPlus size={54} color={colors.textSecondary} style={{ opacity: 0.5 }} />
@@ -236,6 +341,8 @@ export default function LibraryScreen() {
           numColumns={viewMode === 'list' ? 1 : viewMode === 'compact' ? 3 : 2}
           key={viewMode} // Force re-render when switching grid columns
           contentContainerStyle={styles.listPadding}
+          onScroll={handleListScroll}
+          scrollEventThrottle={16}
           ListHeaderComponent={
             continueBook ? (() => {
               const hasTotalPages = Boolean(continueBook.totalPages && continueBook.totalPages > 0);
@@ -331,6 +438,7 @@ export default function LibraryScreen() {
           )}
         />
       )}
+      </View>
 
       {/* Floating Add Book FAB */}
       <TouchableOpacity
@@ -465,6 +573,9 @@ const styles = StyleSheet.create({
     flex: 1,
     marginLeft: 8,
     fontSize: 14,
+  },
+  swipeArea: {
+    flex: 1,
   },
   listPadding: {
     padding: 14,

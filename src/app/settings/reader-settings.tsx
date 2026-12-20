@@ -14,7 +14,96 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { useReaderSettings } from '../../contexts/ReaderContext';
 import { ArrowLeft, RotateCcw } from 'lucide-react-native';
 import { NativeSlider } from '../../components/common/NativeSlider';
-import { EpubFontFamily, ReadingMode } from '../../types';
+import { EpubFontFamily, ReadingMode, TapZonePreset } from '../../types';
+
+const TAP_ZONE_PRESETS: { id: TapZonePreset; label: string; desc: string }[] = [
+  { id: 'standard', label: 'Standard', desc: 'Left 25% Prev · Center HUD · Right 25% Next' },
+  { id: 'inverted', label: 'Inverted', desc: 'Left 25% Next · Center HUD · Right 25% Prev' },
+  { id: 'right_hand', label: 'Right-Hand', desc: 'Left 20% Prev · Center HUD · Right 50% Next' },
+  { id: 'left_hand', label: 'Left-Hand', desc: 'Left 50% Next · Center HUD · Right 20% Prev' },
+  { id: 'l_shape', label: 'L-Shape', desc: 'Top HUD · Left-mid Prev · Bottom & Right Next' },
+];
+
+function TapZonePreview({ preset, colors }: { preset: TapZonePreset; colors: any }) {
+  const prevBg = 'rgba(33, 150, 243, 0.28)';
+  const nextBg = `${colors.primary}44`;
+  const hudBg = colors.surfaceVariant;
+
+  return (
+    <View style={[styles.miniPhoneFrame, { borderColor: colors.border, backgroundColor: colors.background }]}>
+      <View style={[styles.miniPhoneNotch, { backgroundColor: colors.border }]} />
+      <View style={styles.miniPhoneScreen}>
+        {preset === 'l_shape' ? (
+          <View style={{ flex: 1 }}>
+            <View style={[styles.miniZone, { flex: 0.22, backgroundColor: hudBg, borderBottomWidth: 1, borderColor: colors.border }]}>
+              <Text style={[styles.miniZoneLabel, { color: colors.textSecondary }]}>HUD</Text>
+            </View>
+            <View style={{ flex: 0.48, flexDirection: 'row' }}>
+              <View style={[styles.miniZone, { flex: 0.35, backgroundColor: prevBg, borderRightWidth: 1, borderColor: colors.border }]}>
+                <Text style={[styles.miniZoneLabel, { color: colors.textPrimary }]}>Prev</Text>
+              </View>
+              <View style={[styles.miniZone, { flex: 0.20, backgroundColor: hudBg, borderRightWidth: 1, borderColor: colors.border }]}>
+                <Text style={[styles.miniZoneLabel, { color: colors.textSecondary }]}>H</Text>
+              </View>
+              <View style={[styles.miniZone, { flex: 0.45, backgroundColor: nextBg }]}>
+                <Text style={[styles.miniZoneLabel, { color: colors.primary }]}>Next</Text>
+              </View>
+            </View>
+            <View style={[styles.miniZone, { flex: 0.30, backgroundColor: nextBg }]}>
+              <Text style={[styles.miniZoneLabel, { color: colors.primary }]}>Next</Text>
+            </View>
+          </View>
+        ) : (
+          <View style={{ flex: 1, flexDirection: 'row' }}>
+            {(() => {
+              const cols: { flex: number; label: string; bg: string; fg: string }[] =
+                preset === 'inverted'
+                  ? [
+                      { flex: 0.25, label: 'N', bg: nextBg, fg: colors.primary },
+                      { flex: 0.50, label: 'HUD', bg: hudBg, fg: colors.textSecondary },
+                      { flex: 0.25, label: 'P', bg: prevBg, fg: colors.textPrimary },
+                    ]
+                  : preset === 'right_hand'
+                  ? [
+                      { flex: 0.20, label: 'P', bg: prevBg, fg: colors.textPrimary },
+                      { flex: 0.30, label: 'HUD', bg: hudBg, fg: colors.textSecondary },
+                      { flex: 0.50, label: 'Next', bg: nextBg, fg: colors.primary },
+                    ]
+                  : preset === 'left_hand'
+                  ? [
+                      { flex: 0.50, label: 'Next', bg: nextBg, fg: colors.primary },
+                      { flex: 0.30, label: 'HUD', bg: hudBg, fg: colors.textSecondary },
+                      { flex: 0.20, label: 'P', bg: prevBg, fg: colors.textPrimary },
+                    ]
+                  : [
+                      { flex: 0.25, label: 'P', bg: prevBg, fg: colors.textPrimary },
+                      { flex: 0.50, label: 'HUD', bg: hudBg, fg: colors.textSecondary },
+                      { flex: 0.25, label: 'N', bg: nextBg, fg: colors.primary },
+                    ];
+
+              return cols.map((col, idx) => (
+                <View
+                  key={idx}
+                  style={[
+                    styles.miniZone,
+                    {
+                      flex: col.flex,
+                      backgroundColor: col.bg,
+                      borderRightWidth: idx < cols.length - 1 ? 1 : 0,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.miniZoneLabel, { color: col.fg }]}>{col.label}</Text>
+                </View>
+              ));
+            })()}
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
 
 export default function ReaderSettingsScreen() {
   const { colors } = useTheme();
@@ -41,6 +130,9 @@ export default function ReaderSettingsScreen() {
     { id: 'single_page_h', label: 'Paged (LTR)', desc: 'Horizontal single page slider' },
     { id: 'single_page_v', label: 'Paged (Vertical)', desc: 'Vertical single page slider' },
   ];
+
+  const activeTapPreset: TapZonePreset =
+    settings.tapZonePreset || (settings.invertTapZones ? 'inverted' : 'standard');
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
@@ -251,6 +343,135 @@ export default function ReaderSettingsScreen() {
           />
         </View>
 
+        {/* Section: Tap-Zone Presets */}
+        <Text style={[styles.sectionLabel, { color: colors.primary, marginTop: 24 }]}>
+          Tap-Zone Presets
+        </Text>
+
+        <View style={[styles.sliderBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={styles.tapPresetTopRow}>
+            <TapZonePreview preset={activeTapPreset} colors={colors} />
+            <View style={styles.tapPresetLegendCol}>
+              <Text style={[styles.fontLabel, { color: colors.textPrimary, marginBottom: 4 }]}>
+                {TAP_ZONE_PRESETS.find((p) => p.id === activeTapPreset)?.label}
+              </Text>
+              <Text style={[styles.settingSub, { color: colors.textSecondary, marginBottom: 10 }]}>
+                {TAP_ZONE_PRESETS.find((p) => p.id === activeTapPreset)?.desc}
+              </Text>
+              <View style={styles.legendPillsRow}>
+                <View style={[styles.legendSwatch, { backgroundColor: 'rgba(33, 150, 243, 0.38)' }]} />
+                <Text style={[styles.legendText, { color: colors.textSecondary }]}>Prev</Text>
+                <View style={[styles.legendSwatch, { backgroundColor: colors.surfaceVariant, borderColor: colors.border, borderWidth: 1 }]} />
+                <Text style={[styles.legendText, { color: colors.textSecondary }]}>HUD</Text>
+                <View style={[styles.legendSwatch, { backgroundColor: `${colors.primary}66` }]} />
+                <Text style={[styles.legendText, { color: colors.textSecondary }]}>Next</Text>
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.presetPillsWrap}>
+            {TAP_ZONE_PRESETS.map((preset) => {
+              const active = activeTapPreset === preset.id;
+              return (
+                <TouchableOpacity
+                  key={preset.id}
+                  style={[
+                    styles.presetPill,
+                    {
+                      backgroundColor: active ? colors.primary : colors.surfaceVariant,
+                      borderColor: active ? colors.primary : colors.border,
+                    },
+                  ]}
+                  onPress={() =>
+                    updateSettings({
+                      tapZonePreset: preset.id,
+                      invertTapZones: preset.id === 'inverted',
+                    })
+                  }
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[
+                      styles.presetPillText,
+                      { color: active ? colors.onPrimary : colors.textPrimary },
+                    ]}
+                  >
+                    {preset.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Section: Reader Top Bar Actions */}
+        <Text style={[styles.sectionLabel, { color: colors.primary, marginTop: 24 }]}>
+          Reader Top Bar Actions
+        </Text>
+        <Text style={[styles.settingSubTitle, { color: colors.textSecondary }]}>
+          Back and Settings buttons always remain visible.
+        </Text>
+
+        <View style={[styles.settingRow, { borderBottomColor: colors.border }]}>
+          <View style={styles.labelWrapper}>
+            <Text style={[styles.settingTitle, { color: colors.textPrimary }]}>Search</Text>
+            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
+              Show in-book search icon in reader header
+            </Text>
+          </View>
+          <Switch
+            value={settings.showReaderSearch ?? true}
+            onValueChange={(showReaderSearch) => updateSettings({ showReaderSearch })}
+            trackColor={{ false: colors.surfaceVariant, true: colors.primary }}
+            thumbColor="#FFFFFF"
+          />
+        </View>
+
+        <View style={[styles.settingRow, { borderBottomColor: colors.border }]}>
+          <View style={styles.labelWrapper}>
+            <Text style={[styles.settingTitle, { color: colors.textPrimary }]}>Share</Text>
+            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
+              Show share / open-with icon in reader header
+            </Text>
+          </View>
+          <Switch
+            value={settings.showReaderShare ?? true}
+            onValueChange={(showReaderShare) => updateSettings({ showReaderShare })}
+            trackColor={{ false: colors.surfaceVariant, true: colors.primary }}
+            thumbColor="#FFFFFF"
+          />
+        </View>
+
+        <View style={[styles.settingRow, { borderBottomColor: colors.border }]}>
+          <View style={styles.labelWrapper}>
+            <Text style={[styles.settingTitle, { color: colors.textPrimary }]}>Quick Bookmark</Text>
+            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
+              Show quick bookmark toggle in reader header
+            </Text>
+          </View>
+          <Switch
+            value={settings.showReaderBookmark ?? true}
+            onValueChange={(showReaderBookmark) => updateSettings({ showReaderBookmark })}
+            trackColor={{ false: colors.surfaceVariant, true: colors.primary }}
+            thumbColor="#FFFFFF"
+          />
+        </View>
+
+        <View style={[styles.settingRow, { borderBottomColor: colors.border }]}>
+          <View style={styles.labelWrapper}>
+            <Text style={[styles.settingTitle, { color: colors.textPrimary }]}>Contents &amp; Bookmarks Drawer</Text>
+            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
+              Show TOC, bookmarks, and highlights drawer button
+            </Text>
+          </View>
+          <Switch
+            value={settings.showReaderDrawer ?? true}
+            onValueChange={(showReaderDrawer) => updateSettings({ showReaderDrawer })}
+            trackColor={{ false: colors.surfaceVariant, true: colors.primary }}
+            thumbColor="#FFFFFF"
+          />
+        </View>
+
         {/* Section: Navigation & System */}
         <Text style={[styles.sectionLabel, { color: colors.primary, marginTop: 24 }]}>
           Navigation & System
@@ -426,5 +647,73 @@ const styles = StyleSheet.create({
   resetBtnText: {
     fontSize: 14,
     fontWeight: '600',
+  },
+  tapPresetTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    marginBottom: 14,
+  },
+  miniPhoneFrame: {
+    width: 78,
+    height: 124,
+    borderRadius: 12,
+    borderWidth: 2,
+    padding: 4,
+    alignItems: 'center',
+  },
+  miniPhoneNotch: {
+    width: 24,
+    height: 3,
+    borderRadius: 2,
+    marginBottom: 4,
+  },
+  miniPhoneScreen: {
+    flex: 1,
+    width: '100%',
+    borderRadius: 6,
+    overflow: 'hidden',
+  },
+  miniZone: {
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  miniZoneLabel: {
+    fontSize: 8,
+    fontWeight: '800',
+    letterSpacing: 0.2,
+  },
+  tapPresetLegendCol: {
+    flex: 1,
+  },
+  legendPillsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  legendSwatch: {
+    width: 10,
+    height: 10,
+    borderRadius: 3,
+  },
+  legendText: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginRight: 6,
+  },
+  presetPillsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  presetPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  presetPillText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

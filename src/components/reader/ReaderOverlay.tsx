@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Modal,
+  PanResponder,
   ScrollView,
   Share,
   StyleSheet,
@@ -130,6 +131,94 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
   const [searchInput, setSearchInput] = useState('');
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Interactive scrub slider state
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [scrubPage, setScrubPage] = useState(currentPage);
+  const [trackWidth, setTrackWidth] = useState(0);
+  const scrubTrackRef = useRef<View | null>(null);
+  const trackPageXRef = useRef(0);
+  const trackWidthRef = useRef(0);
+  const totalPagesRef = useRef(totalPages);
+  const scrubPageRef = useRef(currentPage);
+  const onPageSelectRef = useRef(onPageSelect);
+  const isGestureActiveRef = useRef(false);
+
+  useEffect(() => {
+    totalPagesRef.current = totalPages;
+  }, [totalPages]);
+
+  useEffect(() => {
+    onPageSelectRef.current = onPageSelect;
+  }, [onPageSelect]);
+
+  useEffect(() => {
+    if (!isScrubbing) {
+      setScrubPage(currentPage);
+      scrubPageRef.current = currentPage;
+    }
+  }, [currentPage, isScrubbing]);
+
+  const computePageFromX = (pageX: number) => {
+    const width = trackWidthRef.current;
+    const total = totalPagesRef.current;
+    if (width <= 0 || total <= 1) return 1;
+    const relX = Math.max(0, Math.min(width, pageX - trackPageXRef.current));
+    const ratio = relX / width;
+    return Math.max(1, Math.min(total, Math.round(1 + ratio * (total - 1))));
+  };
+
+  const scrubPanResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => totalPagesRef.current > 1,
+      onMoveShouldSetPanResponder: () => totalPagesRef.current > 1,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: (evt) => {
+        isGestureActiveRef.current = true;
+        const pageX = evt.nativeEvent.pageX;
+        const initialPage = computePageFromX(pageX);
+        scrubPageRef.current = initialPage;
+        setIsScrubbing(true);
+        setScrubPage(initialPage);
+
+        if (scrubTrackRef.current && typeof scrubTrackRef.current.measureInWindow === 'function') {
+          scrubTrackRef.current.measureInWindow((x, _y, w) => {
+            if (w > 0) {
+              trackPageXRef.current = x;
+              trackWidthRef.current = w;
+              setTrackWidth(w);
+            }
+            if (!isGestureActiveRef.current) return;
+            const next = computePageFromX(pageX);
+            if (next !== scrubPageRef.current) {
+              scrubPageRef.current = next;
+              setScrubPage(next);
+            }
+          });
+        }
+      },
+      onPanResponderMove: (evt) => {
+        if (!isGestureActiveRef.current) return;
+        const next = computePageFromX(evt.nativeEvent.pageX);
+        if (next !== scrubPageRef.current) {
+          scrubPageRef.current = next;
+          setScrubPage(next);
+        }
+      },
+      onPanResponderRelease: (evt) => {
+        isGestureActiveRef.current = false;
+        const finalPage = computePageFromX(evt.nativeEvent.pageX);
+        scrubPageRef.current = finalPage;
+        setScrubPage(finalPage);
+        setIsScrubbing(false);
+        onPageSelectRef.current(finalPage);
+      },
+      onPanResponderTerminate: () => {
+        isGestureActiveRef.current = false;
+        setIsScrubbing(false);
+      },
+    })
+  ).current;
+
   // Highlight note creation / editing state
   const [newHighlightNoteModal, setNewHighlightNoteModal] = useState(false);
   const [newHighlightColor, setNewHighlightColor] = useState<HighlightColor>('yellow');
@@ -156,7 +245,26 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
   if (!visible && !selectedTextPayload && !newHighlightNoteModal) return null;
 
   const isBookmarked = book.bookmarks.some((b) => b.page === currentPage);
-  const progressPct = Math.round((currentPage / (totalPages || 1)) * 100);
+  const displayedPage = isScrubbing ? scrubPage : currentPage;
+  const progressPct = Math.round((displayedPage / (totalPages || 1)) * 100);
+  const scrubDenominator = Math.max(1, totalPages - 1);
+  const scrubRatio = totalPages > 1 ? Math.max(0, Math.min(1, (displayedPage - 1) / scrubDenominator)) : 0;
+  const tooltipWidth = totalPages >= 1000 ? 124 : totalPages >= 100 ? 112 : 104;
+  const tooltipLeft =
+    trackWidth > 0
+      ? Math.max(0, Math.min(trackWidth - tooltipWidth, scrubRatio * trackWidth - tooltipWidth / 2))
+      : 0;
+  const bookmarkPages = Array.from(
+    new Set(
+      book.bookmarks
+        .map((b) => b.page)
+        .filter((p) => typeof p === 'number' && p >= 1 && p <= Math.max(1, totalPages))
+    )
+  );
+  const showSearch = settings.showReaderSearch ?? true;
+  const showShare = settings.showReaderShare ?? true;
+  const showBookmark = settings.showReaderBookmark ?? true;
+  const showDrawer = settings.showReaderDrawer ?? true;
   const flatOutline = flattenOutline(outline);
   const highlightsList = book.highlights || [];
 
@@ -311,39 +419,47 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
               </View>
 
               <View style={styles.topActions}>
-                <TouchableOpacity
-                  style={styles.iconBtn}
-                  onPress={() => setSearchMode(true)}
-                  activeOpacity={0.7}
-                  accessibilityLabel="Search in PDF"
-                >
-                  <Search size={21} color={colors.textPrimary} />
-                </TouchableOpacity>
+                {showSearch && (
+                  <TouchableOpacity
+                    style={styles.iconBtn}
+                    onPress={() => setSearchMode(true)}
+                    activeOpacity={0.7}
+                    accessibilityLabel="Search in PDF"
+                  >
+                    <Search size={21} color={colors.textPrimary} />
+                  </TouchableOpacity>
+                )}
 
-                <TouchableOpacity
-                  style={styles.iconBtn}
-                  onPress={handleOpenWith}
-                  activeOpacity={0.7}
-                  accessibilityLabel="Open with or Share"
-                >
-                  <Share2 size={21} color={colors.textPrimary} />
-                </TouchableOpacity>
+                {showShare && (
+                  <TouchableOpacity
+                    style={styles.iconBtn}
+                    onPress={handleOpenWith}
+                    activeOpacity={0.7}
+                    accessibilityLabel="Open with or Share"
+                  >
+                    <Share2 size={21} color={colors.textPrimary} />
+                  </TouchableOpacity>
+                )}
 
-                <TouchableOpacity style={styles.iconBtn} onPress={onToggleBookmark} activeOpacity={0.7}>
-                  {isBookmarked ? (
-                    <BookmarkCheck size={21} color={colors.primary} />
-                  ) : (
-                    <Bookmark size={21} color={colors.textPrimary} />
-                  )}
-                </TouchableOpacity>
+                {showBookmark && (
+                  <TouchableOpacity style={styles.iconBtn} onPress={onToggleBookmark} activeOpacity={0.7}>
+                    {isBookmarked ? (
+                      <BookmarkCheck size={21} color={colors.primary} />
+                    ) : (
+                      <Bookmark size={21} color={colors.textPrimary} />
+                    )}
+                  </TouchableOpacity>
+                )}
 
-                <TouchableOpacity
-                  style={styles.iconBtn}
-                  onPress={() => setShowBookmarksDrawer(true)}
-                  activeOpacity={0.7}
-                >
-                  <ListOrdered size={21} color={colors.textPrimary} />
-                </TouchableOpacity>
+                {showDrawer && (
+                  <TouchableOpacity
+                    style={styles.iconBtn}
+                    onPress={() => setShowBookmarksDrawer(true)}
+                    activeOpacity={0.7}
+                  >
+                    <ListOrdered size={21} color={colors.textPrimary} />
+                  </TouchableOpacity>
+                )}
 
                 <TouchableOpacity
                   style={styles.iconBtn}
@@ -366,7 +482,7 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
             {
               backgroundColor: colors.card,
               borderColor: colors.border,
-              bottom: (visible ? 74 : 20) + bottomPadding,
+              bottom: (visible ? 100 : 20) + bottomPadding,
             },
           ]}
         >
@@ -422,6 +538,87 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
             },
           ]}
         >
+        {/* Interactive Scrub Slider with Bookmark Tick Markers */}
+        <View style={styles.scrubContainer}>
+          <View
+            ref={scrubTrackRef}
+            style={styles.scrubTouchArea}
+            onLayout={(e) => {
+              const w = e.nativeEvent.layout.width;
+              trackWidthRef.current = w;
+              setTrackWidth(w);
+              scrubTrackRef.current?.measureInWindow?.((x) => {
+                trackPageXRef.current = x;
+              });
+            }}
+            {...scrubPanResponder.panHandlers}
+          >
+            {isScrubbing && (
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.scrubTooltip,
+                  {
+                    backgroundColor: colors.primary,
+                    left: tooltipLeft,
+                    width: tooltipWidth,
+                  },
+                ]}
+              >
+                <Text
+                  style={[styles.scrubTooltipText, { color: colors.onPrimary }]}
+                  numberOfLines={1}
+                >
+                  Page {displayedPage} • {progressPct}%
+                </Text>
+              </View>
+            )}
+
+            <View style={[styles.scrubTrack, { backgroundColor: colors.surfaceVariant }]}>
+              <View
+                style={[
+                  styles.scrubFill,
+                  {
+                    width: `${scrubRatio * 100}%`,
+                    backgroundColor: colors.primary,
+                  },
+                ]}
+              />
+
+              {totalPages > 1 &&
+                bookmarkPages.map((bmPage) => {
+                  const pct = ((bmPage - 1) / scrubDenominator) * 100;
+                  return (
+                    <View
+                      key={bmPage}
+                      style={[
+                        styles.bookmarkTick,
+                        {
+                          left: `${pct}%`,
+                          backgroundColor: '#FFC107',
+                          borderColor: colors.surface,
+                        },
+                      ]}
+                    />
+                  );
+                })}
+            </View>
+
+            <View
+              pointerEvents="none"
+              style={[
+                styles.scrubThumb,
+                {
+                  left: `${scrubRatio * 100}%`,
+                  backgroundColor: colors.primary,
+                  borderColor: colors.surface,
+                  transform: [{ translateX: -9 }, { scale: isScrubbing ? 1.2 : 1 }],
+                },
+              ]}
+            />
+          </View>
+        </View>
+
         <View style={styles.pageStatusRow}>
           <TouchableOpacity
             style={styles.pageNavBtn}
@@ -444,7 +641,7 @@ export const ReaderOverlay: React.FC<ReaderOverlayProps> = ({
             activeOpacity={0.7}
           >
             <Text style={[styles.pageIndicatorText, { color: colors.textPrimary }]} numberOfLines={1}>
-              Page {currentPage} / {totalPages} • {progressPct}%
+              Page {displayedPage} / {totalPages} • {progressPct}%
             </Text>
           </TouchableOpacity>
 
@@ -1293,7 +1490,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    paddingTop: 12,
+    paddingTop: 8,
     paddingHorizontal: 16,
     borderTopLeftRadius: 18,
     borderTopRightRadius: 18,
@@ -1302,6 +1499,64 @@ const styles = StyleSheet.create({
     shadowColor: '#000',
     shadowOpacity: 0.3,
     shadowRadius: 8,
+  },
+  scrubContainer: {
+    paddingHorizontal: 10,
+    marginBottom: 2,
+  },
+  scrubTouchArea: {
+    height: 30,
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  scrubTrack: {
+    height: 5,
+    borderRadius: 3,
+    width: '100%',
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  scrubFill: {
+    height: '100%',
+    borderRadius: 3,
+  },
+  bookmarkTick: {
+    position: 'absolute',
+    top: -2,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1,
+    transform: [{ translateX: -4 }],
+  },
+  scrubThumb: {
+    position: 'absolute',
+    top: 6,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 2,
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowRadius: 3,
+  },
+  scrubTooltip: {
+    position: 'absolute',
+    top: -34,
+    paddingVertical: 5,
+    paddingHorizontal: 8,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 6,
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+  },
+  scrubTooltipText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   pageStatusRow: {
     flexDirection: 'row',

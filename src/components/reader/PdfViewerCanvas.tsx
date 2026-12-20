@@ -202,6 +202,8 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       settings.doubleTapToZoom,
       settings.brightnessDim,
       settings.warmthFilter,
+      settings.tapZonePreset,
+      settings.invertTapZones,
     ]);
 
     // Sync persisted highlights into WebView whenever highlights array changes
@@ -1230,6 +1232,37 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
     let singleTapTimeout = null;
     let isZoomedIn = false;
     let doubleTapToZoomEnabled = true;
+    let tapZonePreset = '';
+    let invertTapZonesEnabled = false;
+
+    function resolveTapZoneAction(xRatio, yRatio) {
+      const preset = tapZonePreset || (invertTapZonesEnabled ? 'inverted' : 'standard');
+      if (preset === 'inverted') {
+        if (xRatio < 0.25) return 'next';
+        if (xRatio > 0.75) return 'prev';
+        return 'hud';
+      }
+      if (preset === 'right_hand') {
+        if (xRatio < 0.20) return 'prev';
+        if (xRatio >= 0.50) return 'next';
+        return 'hud';
+      }
+      if (preset === 'left_hand') {
+        if (xRatio <= 0.50) return 'next';
+        if (xRatio > 0.80) return 'prev';
+        return 'hud';
+      }
+      if (preset === 'l_shape') {
+        if (yRatio < 0.22) return 'hud';
+        if (yRatio > 0.70 || xRatio > 0.55) return 'next';
+        if (xRatio < 0.35) return 'prev';
+        return 'hud';
+      }
+      // standard
+      if (xRatio < 0.25) return 'prev';
+      if (xRatio > 0.75) return 'next';
+      return 'hud';
+    }
 
     function handleDoubleTapZoom(tapX, tapY) {
       const app = document.getElementById('app');
@@ -1320,11 +1353,15 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
               }
             }
           }
-          const screenWidth = window.innerWidth;
-          if (touchStartX < screenWidth * 0.25) {
+          const screenWidth = window.innerWidth || 1;
+          const screenHeight = window.innerHeight || 1;
+          const action = resolveTapZoneAction(touchStartX / screenWidth, touchStartY / screenHeight);
+          if (action === 'prev') {
             if (readingMode !== 'long_strip') prevPage();
-          } else if (touchStartX > screenWidth * 0.75) {
+            else window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'TOGGLE_OVERLAY' }));
+          } else if (action === 'next') {
             if (readingMode !== 'long_strip') nextPage();
+            else window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'TOGGLE_OVERLAY' }));
           } else {
             window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'TOGGLE_OVERLAY' }));
           }
@@ -1522,6 +1559,14 @@ export const PdfViewerCanvas = React.forwardRef<PdfViewerCanvasRef, PdfViewerCan
       if (s.warmthFilter !== undefined) {
         const warmthVal = Math.max(0, Math.min(60, Number(s.warmthFilter) || 0));
         root.style.setProperty('--warmth-opacity', String(warmthVal / 100));
+      }
+
+      if (s.tapZonePreset !== undefined) {
+        tapZonePreset = s.tapZonePreset || '';
+      }
+
+      if (s.invertTapZones !== undefined) {
+        invertTapZonesEnabled = Boolean(s.invertTapZones);
       }
     }
     window.applyDynamicSettings = applyDynamicSettings;

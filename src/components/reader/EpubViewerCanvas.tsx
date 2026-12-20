@@ -212,6 +212,7 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
       settings.inverted,
       settings.brightnessDim,
       settings.warmthFilter,
+      settings.tapZonePreset,
       settings.invertTapZones,
       settings.epubFontSize,
       settings.epubLineHeight,
@@ -771,7 +772,9 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
           }
 
           var w = window.innerWidth || 360;
+          var h = window.innerHeight || 640;
           var clientX = w / 2;
+          var clientY = h / 2;
           if (e && typeof e.clientX === 'number') {
             var frameEl =
               e.target &&
@@ -779,27 +782,49 @@ export const EpubViewerCanvas = React.forwardRef<PdfViewerCanvasRef, EpubViewerC
               e.target.ownerDocument.defaultView &&
               e.target.ownerDocument.defaultView.frameElement;
             if (frameEl && typeof frameEl.getBoundingClientRect === 'function') {
-              clientX = frameEl.getBoundingClientRect().left + e.clientX;
+              var rect = frameEl.getBoundingClientRect();
+              clientX = rect.left + e.clientX;
+              if (typeof e.clientY === 'number') {
+                clientY = rect.top + e.clientY;
+              }
             } else {
               clientX = e.clientX;
+              if (typeof e.clientY === 'number') {
+                clientY = e.clientY;
+              }
             }
           }
           var isPaged = !(currentSettings && currentSettings.readingMode === 'long_strip');
+          var preset =
+            (currentSettings && currentSettings.tapZonePreset) ||
+            (currentSettings && currentSettings.invertTapZones ? 'inverted' : 'standard');
+          var xRatio = clientX / w;
+          var yRatio = clientY / h;
+          var action = 'hud';
+          if (preset === 'inverted') {
+            if (xRatio < 0.25) action = 'next';
+            else if (xRatio > 0.75) action = 'prev';
+          } else if (preset === 'right_hand') {
+            if (xRatio < 0.20) action = 'prev';
+            else if (xRatio >= 0.50) action = 'next';
+          } else if (preset === 'left_hand') {
+            if (xRatio <= 0.50) action = 'next';
+            else if (xRatio > 0.80) action = 'prev';
+          } else if (preset === 'l_shape') {
+            if (yRatio < 0.22) action = 'hud';
+            else if (yRatio > 0.70 || xRatio > 0.55) action = 'next';
+            else if (xRatio < 0.35) action = 'prev';
+          } else {
+            if (xRatio < 0.25) action = 'prev';
+            else if (xRatio > 0.75) action = 'next';
+          }
 
-          if (isPaged && clientX < w * 0.22) {
+          if (isPaged && action === 'prev') {
             userNavigated = true;
-            if (currentSettings && currentSettings.invertTapZones) {
-              rendition.next();
-            } else {
-              rendition.prev();
-            }
-          } else if (isPaged && clientX > w * 0.78) {
+            rendition.prev();
+          } else if (isPaged && action === 'next') {
             userNavigated = true;
-            if (currentSettings && currentSettings.invertTapZones) {
-              rendition.prev();
-            } else {
-              rendition.next();
-            }
+            rendition.next();
           } else {
             postMsg({ type: 'TOGGLE_OVERLAY' });
           }
